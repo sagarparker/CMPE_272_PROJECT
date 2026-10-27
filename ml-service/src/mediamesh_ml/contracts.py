@@ -17,6 +17,10 @@ class ModelIdentity:
     dimensions: int
 
 
+def embedding_version(identity: ModelIdentity) -> str:
+    return f"{identity.name}@{identity.revision}:rgb-l2-v1"
+
+
 @dataclass(frozen=True)
 class VectorRecord:
     asset_id: UUID
@@ -43,6 +47,8 @@ class ClaimedJob:
 
 
 class EmbeddingEngine(Protocol):
+    def load(self) -> None: ...
+
     @property
     def identity(self) -> ModelIdentity: ...
 
@@ -58,6 +64,14 @@ class MediaSource(Protocol):
 
 
 class VectorRepository(Protocol):
+    def is_ready(self) -> bool: ...
+
+    def search_assets(
+        self, embedding: Embedding, model_version: str, limit: int
+    ) -> Sequence[Match]:
+        """Return one best frame per asset, then apply the result limit."""
+        ...
+
     def replace(self, asset_id: UUID, model_version: str, records: Sequence[VectorRecord]) -> None:
         """Atomically replace the asset/model vector set."""
         ...
