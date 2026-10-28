@@ -3,6 +3,44 @@
 Run commands from `ml-service/`. This workflow uses local fixtures, Docker, and
 cached CLIP weights; it does not provision hosting or use S3.
 
+## Start and stop with one script
+
+From the repository root:
+
+```bash
+./ml-service/manage.sh start
+./ml-service/manage.sh start --with-ui
+./ml-service/manage.sh stop
+./ml-service/manage.sh restart
+./ml-service/manage.sh restart --with-ui
+./ml-service/manage.sh status
+./ml-service/manage.sh start ml-api
+./ml-service/manage.sh stop ml-worker
+./ml-service/manage.sh logs
+./ml-service/manage.sh logs ml-worker
+```
+
+The executable script also works from any other directory using its absolute
+path. Default startup manages PostgreSQL, the ML API, and worker only, and stops the
+dummy frontend if it is running. Add `--with-ui` to start that optional test UI.
+Named `start SERVICE` / `stop SERVICE` / `restart SERVICE` operations are also
+available for postgres, ml-api, ml-worker, and ml-dev-ui.
+Core mode builds only the runtime image and uses temporary runtime containers
+with read-only local SQL fixtures for bootstrap, rather than the tools image.
+`start` reuses Docker build layers, initializes the guarded local fixtures,
+loads/caches the pinned model, and waits for readiness. The first run may download
+images/dependencies/model weights; existing media are not reindexed and samples
+are not downloaded. Existing `.env` settings are preserved and used by Compose.
+An explicitly configured offline model mode requires an already-populated cache.
+
+`stop` drains the worker before stopping PostgreSQL. It retains containers,
+database volumes, embeddings, cached weights, and uploaded files. The optional
+test database is not managed by this script. Docker Desktop must already be
+running. `logs` follows output until Ctrl+C without stopping services. Running
+`start` after `stop` restores the same stored data. The script prints the actual
+URLs for the selected mode, including configured custom ports. Default logs
+follow core services; request `logs ml-dev-ui` explicitly for the optional UI.
+
 ## First setup or update
 
 Preserve an existing `.env`; copy `.env.example` only on first setup.

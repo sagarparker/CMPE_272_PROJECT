@@ -4,6 +4,21 @@ Plain HTML/CSS/JavaScript, served by a separate FastAPI development gateway.
 No frontend build tools or external assets. The production `frontend/` remains
 untouched and the original ML `/internal/search` request/response is unchanged.
 
+## Start and stop with one script
+
+From the repository root:
+
+```bash
+./ml-service/manage.sh start --with-ui
+./ml-service/manage.sh stop
+```
+
+Use `restart --with-ui` to restart with the frontend. Plain `start`/`restart`
+selects core ML-only mode and stops the test UI. The script also supports
+`status`, `logs [SERVICE]`, and named `start SERVICE` / `stop SERVICE` controls. It waits for
+readiness and preserves stored data when stopped. Docker Desktop must be running.
+See [LOCAL_WORKFLOW.md](../LOCAL_WORKFLOW.md) for setup details and all commands.
+
 From `ml-service/`, after the database/model setup in `LOCAL_WORKFLOW.md`:
 
 ```bash
