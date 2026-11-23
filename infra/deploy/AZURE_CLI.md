@@ -46,6 +46,8 @@ overwriting your existing values. Set:
 | `GOOGLE_CLIENT_ID` | Google OAuth Web application client ID |
 | `GOOGLE_CLIENT_SECRET` | Google OAuth client secret |
 | `ML_OPENROUTER_API_KEY` | OpenRouter key for caption generation |
+| `ML_SEARCH_MIN_SIMILARITY` | Gemma/hybrid cutoff; default `0.67` |
+| `ML_REQUEST_TIMEOUT` | Backend ML deadline; default `40s` |
 
 Settings and credentials are read from the file, without shell execution or
 variable expansion. Quote values containing spaces. Use single-line credentials
@@ -120,7 +122,7 @@ finishes, before signing in. Use the same Google credentials you put in `.env.de
 
 Open the printed HTTPS URL, sign in as `ADMIN_EMAIL`, and test image/video upload,
 indexing, search, preview and download. Health checks don't replace these tests.
-The cloud profile still uses CLIP, not the local Gemma/hybrid search configuration.
+The cloud profile now uses the local Gemma/hybrid search pipeline, with real Azure Blob Storage.
 
 ## 5. Update and manage services
 
@@ -140,7 +142,7 @@ are backed up before builds/migrations, and data volumes are preserved.
 ```
 
 Individual restart names: `edge`, `frontend`, `backend`, `postgres`, `keycloak`,
-`ml-api`, `ml-worker`, `prometheus`. Restart does not apply code or environment
+`ml-api`, `ml-worker`, `gemma-embed`, `prometheus`. Restart does not apply code or environment
 changes. After editing `.env.deploy`, run `./deploy configure` to synchronize
 runtime settings and recreate affected containers without rebuilding. Normal
 `./deploy` also applies the current administrator email. After changing ADMIN_EMAIL,
@@ -226,3 +228,34 @@ redirect URI and sign in with the configured administrator after redeployment.
 To shut down compute instead of cleaning data, use `./deploy vm-stop`. Start the VM
 with `./deploy vm-start` before running clean/deploy. These commands control only
 the VM in the saved deployment state, not other VMs in your subscription.
+
+## Search model and existing catalog migration
+
+The deployment uses the same shared EmbeddingGemma 2 model, hybrid ranking and
+caption verification as the local stack. Defaults are `ML_SEARCH_MIN_SIMILARITY=0.67`
+and `ML_REQUEST_TIMEOUT=40s`. If Hugging Face requires model authentication, provide
+HF_TOKEN in `.env.deploy` after accepting any applicable model terms. The token is
+passed only to the private embedding service. First startup downloads a new model;
+check `./deploy logs gemma-embed` if readiness fails. Memory and inference latency
+on the 8 GiB CPU VM require live validation; no automatic VM resize is performed.
+
+For a fresh catalog, upload/seed after deployment. Existing CLIP-indexed images
+must be reindexed after the code/configuration deployment:
+
+```sh
+./deploy
+./deploy reindex
+```
+
+Reindex fills missing Gemma vectors, captions and metadata vectors without deleting
+media. It is resumable. It can take time and missing-caption generation uses
+OpenRouter credits. New uploads use the configured model automatically. Merely
+running `configure` or `restart` does not migrate image vectors.
+
+Seeding must reach READY, not just stored. Search requires Researcher access,
+including for the administrator. A 403 indicates access problems; 503 indicates
+ML readiness/deadline/provider problems. A 200 with no results can indicate filters,
+no READY assets, model-version mismatch, missing captions or a score cutoff.
+Inspect `./deploy logs backend ml-api ml-worker gemma-embed`. No database reset
+is required for migration. After a full clean, no reindex is needed: new uploads
+and seeded images get Gemma vectors and captions during normal indexing.

@@ -25,7 +25,7 @@ your student subscription:
   `Standard_B2as_v2` (2 vCPU / 8 GiB) in Sweden Central, with no GPU. Build
   sequentially and validate inference latency under actual load. Larger memory
   and CPU sizes are an option if measurements justify their additional cost.
-- A 64–100 GiB Standard SSD OS disk. Docker images, two CLIP processes, the model
+- A 64–100 GiB Standard SSD OS disk. Docker images, the shared Gemma process, the model
   cache, database and metrics need more memory/disk than a tiny web application.
 - A VNet/subnet, NIC, public IP and network security group created with the VM.
   Allow TCP 80/443 publicly; restrict SSH to your own IP. Do not expose database,
@@ -117,7 +117,7 @@ create paid Azure resources or assign roles. It refuses to overwrite existing
 identities. Never paste `compose config` output without `--quiet`: it resolves
 private credentials. Keep runtime files private and securely back them up.
 
-First start downloads the pinned CLIP model. Azure ManagedIdentityCredential
+First start downloads the pinned EmbeddingGemma 2 model into the persistent cache. Azure ManagedIdentityCredential
 requests temporary tokens from the VM metadata service; the Python worker uses
 Azure Blob SDK downloads and Java generates HTTPS-only SAS. The delegation key
 is cached briefly; every preview SAS still lasts only 60 seconds. Upload SAS is
@@ -125,7 +125,7 @@ create-only for 15 minutes and the client sends BlockBlob + If-None-Match header
 The API checks size/content type and the worker checks decoding/video duration.
 The signed PUT does not itself enforce the 100 MB application limit before bytes
 are stored. A local stub/unit test is not proof that Azure IAM/SAS/CORS works.
-First inference and concurrent builds can exceed the 1.5-second ML deadline even
+First inference and concurrent builds can exceed the configured ML deadline even
 after model loading. Validate startup and load behavior on the chosen VM; the
 two-second search SLO is measured, not guaranteed by the VM size or readiness.
 
@@ -255,18 +255,27 @@ container with the VM managed identity and needs outbound HTTPS to Wikimedia. Ru
 
 ## Search parity with the integrated stack
 
-This standalone manifest still defaults to CLIP, with separate model instances
-in the API and worker. OpenRouter caption settings are available for new uploads,
-but `gemma-embed`, `ML_EMBEDDING_MODEL=embeddinggemma2` and hybrid verification are
-not wired in here. The default backend ML deadline is also 1.5 seconds. The root
-stack's 80/20 hybrid search and hosted final check must not be assumed on Azure.
+`compose.deploy.yaml` now uses the same EmbeddingGemma 2 / 768-dimensional model
+as the root stack, in one private `gemma-embed` service shared by the ML API and
+worker. Production-mode search enables 80/20 image/metadata cosine ranking and
+OpenRouter caption verification. Both ML and backend use the same configured
+cutoff (default 0.67); the backend ML deadline defaults to 40 seconds, matching
+local configuration. Caption generation remains enabled for new uploads.
 
-Before deploying the current local search behavior, add the shared embedding
-service and matching model configuration, enable verification, align deadlines,
-reindex the deployed catalog with the new embedding version, refresh metadata
-vectors and validate search/caption/Blob access against the real host. Do not mix
-CLIP vectors with Gemma query vectors. Credentials belong in private
-`runtime/deploy.env`; copy neither root `.env` nor demo credentials into source.
-See the [current Mermaid diagrams](../../README.md#system-architecture) and
-[architecture guide](../../docs/architecture/README.md). This documentation change
-does not claim those infrastructure/migration steps have been performed.
+Credentials and settings come from private `.env.deploy`, including the OpenRouter
+key and optional HF_TOKEN if model access requires it. No emulator endpoint is
+set: media remains in private Azure Blob Storage with managed identity.
+
+For a fresh catalog, deploy then upload/seed normally. For an existing CLIP catalog,
+deploy the code first, then run `./deploy reindex`. It adds missing model-versioned
+Gemma image/frame vectors, fills missing captions, and refreshes metadata vectors.
+It does not delete media or existing CLIP vectors. Search selects the Gemma version,
+so CLIP-only assets cannot match until their backfill succeeds. Caption verification
+requires saved captions and a working OpenRouter key.
+
+`./deploy configure` applies supported env settings; it does not install a new
+search service or migrate vectors. Use `./deploy` for this code/configuration update.
+The default 8 GiB VM has not been load-tested with this deployment: measure memory,
+model startup and concurrent indexing/search before resizing. A 40-second dependency
+deadline does not guarantee the two-second search SLO. No live Azure migration or
+resource changes were performed by this repository update.
