@@ -139,13 +139,13 @@ embedding is regenerated on each normal search unless its cached text is stale.
 |---|---|---|---|
 | Root `compose.yaml` | Shared EmbeddingGemma 2, 768 dimensions | OpenRouter Gemma 4 by default | 80/20 hybrid + batch caption filter |
 | Standalone `ml-service/compose.yaml` | CLIP by default | Disabled by default | Visual cosine baseline/dev harness |
-| Current `compose.deploy.yaml` | CLIP default, loaded separately by API/worker | OpenRouter configured for new uploads | Visual cosine; no shared Gemma service or hybrid wiring yet |
+| Current `compose.deploy.yaml` | Shared EmbeddingGemma 2, 768 dimensions | OpenRouter captions for new uploads | 80/20 hybrid + batch caption filter |
 
-The deployment manifest is a separate profile, not an overlay of the root file.
-Adding the key alone does not enable hybrid search there. Before claiming Azure
-parity, add the shared embedding service and version/configuration, enable
-verification, adjust deadlines, reindex the deployed catalog and perform live
-Azure acceptance checks. This documentation update does not deploy or migrate it.
+The deployment manifest is a separate profile with Azure Blob Storage and HTTPS.
+It now uses the same search model and verification path as the integrated stack.
+Existing CLIP catalogs need `./deploy reindex` after deploying the new configuration;
+Gemma queries cannot match CLIP-only vectors. Live Azure startup, model access,
+resource usage and retrieval still require acceptance testing.
 
 Sources: [retrieval SQL](../../ml-service/src/mediamesh_ml/vectors.py),
 [search orchestration](../../ml-service/src/mediamesh_ml/search.py),
