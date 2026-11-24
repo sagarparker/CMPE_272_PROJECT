@@ -127,7 +127,7 @@ def state(c):
     if not STATE.exists():
         raise ValueError('No saved deployment state. Run ./deploy first; do not delete state for an existing deployment.')
     s = json.loads(STATE.read_text())
-    if any(s[k] != c[k] for k in ['subscription', 'resource_group', 'vm_name']):
+    if any(s.get(k) != c[k] for k in ['subscription', 'resource_group', 'vm_name']):
         raise ValueError('Saved state belongs to another deployment; use its matching config')
     for key in ['storage_account', 'container', 'dns_label', 'location']:
         if key in s and s[key] != c[key]:
@@ -140,7 +140,27 @@ def state(c):
     return s
 
 
+def refresh_connection(s):
+    """Recover addresses from Azure after interrupted provisioning or VM recreation."""
+    vms = az('vm', 'list', '--subscription', s['subscription'],
+             '--resource-group', s['resource_group'], '--show-details')
+    vm = next((vm for vm in vms if vm['name'] == s['vm_name']), None)
+    if vm is None:
+        s.pop('host', None)
+        s.pop('domain', None)
+        s['provisioned'] = False
+        save_state(s)
+        return False
+    if not vm.get('publicIps') or not vm.get('fqdns'):
+        raise ValueError('VM exists but has no public IP/DNS yet. It may still be provisioning; retry when Azure finishes.')
+    s.update(host=vm['publicIps'], domain=vm['fqdns'])
+    save_state(s)
+    return True
+
+
 def ssh(s, command, **kwargs):
+    if not s.get('host'):
+        raise ValueError('VM address is missing from incomplete provisioning state. Run ./deploy to resume setup.')
     return run(['ssh', '-o', 'StrictHostKeyChecking=accept-new', '-o', 'ConnectTimeout=15',
                 '-i', s['ssh_key'], f"{s['ssh_user']}@{s['host']}", command], **kwargs)
 
@@ -211,8 +231,8 @@ def provision(c):
            '--storage-sku', 'StandardSSD_LRS', '--os-disk-size-gb', '100', *common)
     vm = az('vm', 'show', '--name', c['vm_name'], '--show-details', *common)
     c.update(host=vm['publicIps'], domain=vm['fqdns'])
-    if not c['domain']:
-        raise ValueError('VM has no DNS hostname; inspect its public IP DNS settings')
+    if not c.get('host') or not c.get('domain'):
+        raise ValueError('VM has no public IP/DNS yet; retry when provisioning completes')
     save_state(c)
     az('storage', 'account', 'create', '--name', c['storage_account'], '--sku', 'Standard_LRS',
        '--kind', 'StorageV2', '--https-only', 'true', '--min-tls-version', 'TLS1_2',
@@ -466,7 +486,9 @@ def main():
         p.error('Unknown service name')
     if args.action == 'auto':
         ensure_ssh_key(c)
-        if not STATE.exists() or not json.loads(STATE.read_text()).get('provisioned'):
+        existing = state(c) if STATE.exists() else None
+        found = refresh_connection(existing) if existing is not None else False
+        if not found or not existing.get('provisioned'):
             provision(c)
         s = state(c)
         print('Google OAuth redirect URI: ' + f'https://{s["domain"]}/auth/realms/mediamesh/broker/google/endpoint')
@@ -479,6 +501,11 @@ def main():
         provision(c)
         return
     s = state(c)
+    if args.action not in ['vm-stop', 'vm-start'] and not refresh_connection(s):
+        if args.action in ['stop', 'clean', 'status', 'logs']:
+            print('The configured VM does not exist. No remote services were changed; Blob Storage was not erased. Run ./deploy to resume provisioning.')
+            return
+        raise ValueError('The configured VM does not exist. Run ./deploy to recreate it and resume setup.')
     if args.action == 'deploy':
         apply_vm_size(s, c)
         wait_for_ssh(s)

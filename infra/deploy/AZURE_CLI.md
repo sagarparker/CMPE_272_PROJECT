@@ -270,3 +270,12 @@ The VM is resized in place; its disk, hostname and Blob Storage stay attached.
 Azure may reject the size for quota/capacity reasons. Resizing interrupts services
 and changes billing; it does not reset application data. To reset too, run
 `./deploy stop`, `./deploy clean --yes`, then `./deploy`.
+
+### Interrupted provisioning and missing VM addresses
+
+The script refreshes the VM's IP/DNS from Azure before remote operations. If VM
+creation was interrupted before `host` was saved, it recovers the address rather
+than crashing. If the VM was deleted, stop/clean report that there is no VM and
+do not attempt SSH or create resources; Blob Storage is left unchanged. The next
+`./deploy` resumes provisioning using the same saved deployment identity. Keep the
+state file: deleting it would lose that association with the existing resource group.

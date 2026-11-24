@@ -70,7 +70,7 @@ class MigrationDispatch(unittest.TestCase):
             self.assertEqual(actual['DATABASE_PASSWORD'], 'preserved')
 
     def test_reindex_backfills_vectors_then_captions_without_resetting(self):
-        with patch('sys.argv', ['azure.py', 'reindex']), patch.object(module, 'load_config', return_value={'subscription': 'sub'}), patch.object(module, 'az', return_value={'id': 'sub'}), patch.object(module, 'state', return_value={}), patch.object(module, 'ssh') as ssh:
+        with patch('sys.argv', ['azure.py', 'reindex']), patch.object(module, 'load_config', return_value={'subscription': 'sub'}), patch.object(module, 'az', return_value={'id': 'sub'}), patch.object(module, 'state', return_value={}), patch.object(module, 'refresh_connection', return_value=True), patch.object(module, 'ssh') as ssh:
             module.main()
         command = ssh.call_args.args[1]
         self.assertIn('mediamesh_ml.reindex &&', command)
