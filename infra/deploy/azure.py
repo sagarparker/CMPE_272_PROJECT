@@ -68,7 +68,7 @@ def load_config(path):
     values = read_env(path)
     c = {key: values[variable] for key, variable in CONFIG_KEYS.items() if values.get(variable)}
     for key, default in {'location': 'swedencentral', 'ssh_key': '~/.ssh/mediamesh',
-                         'ssh_user': 'azureuser', 'vm_size': 'Standard_B2as_v2', 'container': 'mediamesh',
+                         'ssh_user': 'azureuser', 'vm_size': 'Standard_B8als_v2', 'container': 'mediamesh',
                          'search_min_similarity': '0.67', 'request_timeout': '40s'}.items():
         c.setdefault(key, default)
     required = ['subscription', 'resource_group', 'location', 'vm_name', 'dns_label',
@@ -129,7 +129,7 @@ def state(c):
     s = json.loads(STATE.read_text())
     if any(s[k] != c[k] for k in ['subscription', 'resource_group', 'vm_name']):
         raise ValueError('Saved state belongs to another deployment; use its matching config')
-    for key in ['storage_account', 'container', 'dns_label', 'location', 'vm_size']:
+    for key in ['storage_account', 'container', 'dns_label', 'location']:
         if key in s and s[key] != c[key]:
             raise ValueError(f'{CONFIG_KEYS[key]} differs from saved infrastructure. Use the original setting; infrastructure migration is not automatic.')
     # Saved state identifies infrastructure; current local settings control runtime configuration.
@@ -353,6 +353,20 @@ sudo systemctl enable --now docker
     print(f'Deployed {revision} to https://{s["domain"]}. Test Google login, upload, search and playback.')
 
 
+def apply_vm_size(s, config):
+    """Reconcile size only during an explicit deployment, never during stop/clean."""
+    scope = ['--subscription', s['subscription'], '--resource-group', s['resource_group'], '--name', s['vm_name']]
+    actual = az('vm', 'show', *scope, '--query', 'hardwareProfile.vmSize')
+    desired = config['vm_size']
+    if actual != desired:
+        print(f'[Deploy] Resizing VM from {actual} to {desired}; this temporarily deallocates the VM.', flush=True)
+        az('vm', 'deallocate', *scope)
+        az('vm', 'resize', *scope, '--size', desired)
+        az('vm', 'start', *scope)
+    s['vm_size'] = desired
+    save_state(s)
+
+
 def wait_for_ssh(s):
     print('[Deploy] Waiting for SSH readiness (up to 2 minutes)', flush=True)
     for attempt in range(12):
@@ -435,7 +449,7 @@ def main():
         p.error('clean deletes accounts, databases and active media; use ./deploy clean --yes')
     if args.yes and args.action != 'clean':
         p.error('--yes is supported only for clean')
-    source = published_release() if args.action == 'auto' else None
+    source = published_release() if args.action in ['auto', 'deploy'] else None
     c = load_config(args.env_file)
     credentials = deployment_credentials(args.env_file) if args.action in ['auto', 'deploy', 'configure'] else None
     if args.action == 'auto':
@@ -456,6 +470,7 @@ def main():
             provision(c)
         s = state(c)
         print('Google OAuth redirect URI: ' + f'https://{s["domain"]}/auth/realms/mediamesh/broker/google/endpoint')
+        apply_vm_size(s, c)
         wait_for_ssh(s)
         deploy(s, credentials, source)
         return
@@ -465,7 +480,9 @@ def main():
         return
     s = state(c)
     if args.action == 'deploy':
-        deploy(s, credentials)
+        apply_vm_size(s, c)
+        wait_for_ssh(s)
+        deploy(s, credentials, source)
     elif args.action == 'reindex':
         ssh(s, f'cd {REMOTE}/current && '
                'sudo ./infra/deploy/compose.sh exec -T ml-worker python -m mediamesh_ml.reindex && '

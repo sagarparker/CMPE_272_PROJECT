@@ -42,7 +42,7 @@ overwriting your existing values. Set:
 | `ACME_EMAIL` | HTTPS certificate contact email |
 | `AZURE_SSH_KEY` | Dedicated local private key path; default `~/.ssh/mediamesh` |
 | `AZURE_SSH_USER` | Default `azureuser` |
-| `AZURE_VM_SIZE` | Default `Standard_B2as_v2` (2 vCPU / 8 GiB) |
+| `AZURE_VM_SIZE` | Default `Standard_B8als_v2` (8 vCPU / 16 GiB) |
 | `GOOGLE_CLIENT_ID` | Google OAuth Web application client ID |
 | `GOOGLE_CLIENT_SECRET` | Google OAuth client secret |
 | `ML_OPENROUTER_API_KEY` | OpenRouter key for caption generation |
@@ -237,7 +237,10 @@ and `ML_REQUEST_TIMEOUT=40s`. If Hugging Face requires model authentication, pro
 HF_TOKEN in `.env.deploy` after accepting any applicable model terms. The token is
 passed only to the private embedding service. First startup downloads a new model;
 check `./deploy logs gemma-embed` if readiness fails. Memory and inference latency
-on the 8 GiB CPU VM require live validation; no automatic VM resize is performed.
+on the 16 GiB CPU VM require live validation. When AZURE_VM_SIZE differs from the
+actual VM size, `./deploy` deallocates, resizes and starts the VM before deployment.
+`stop`, `clean`, `configure`, `restart` and `status` never resize it. A failed resize
+can leave the VM deallocated; resolve Azure quota/capacity errors and rerun.
 
 For a fresh catalog, upload/seed after deployment. Existing CLIP-indexed images
 must be reindexed after the code/configuration deployment:
@@ -259,3 +262,11 @@ no READY assets, model-version mismatch, missing captions or a score cutoff.
 Inspect `./deploy logs backend ml-api ml-worker gemma-embed`. No database reset
 is required for migration. After a full clean, no reindex is needed: new uploads
 and seeded images get Gemma vectors and captions during normal indexing.
+
+## Change VM size
+
+Set `AZURE_VM_SIZE=Standard_B8als_v2` in `.env.deploy`, then run `./deploy`.
+The VM is resized in place; its disk, hostname and Blob Storage stay attached.
+Azure may reject the size for quota/capacity reasons. Resizing interrupts services
+and changes billing; it does not reset application data. To reset too, run
+`./deploy stop`, `./deploy clean --yes`, then `./deploy`.

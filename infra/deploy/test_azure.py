@@ -274,6 +274,30 @@ class DeploymentGuards(unittest.TestCase):
         self.assertNotIn('group delete', ' '.join(commands))
         self.assertIn("name_starts_with='assets/'", ssh.call_args_list[3].kwargs['input'])
 
+    def test_resize_reconciles_vm_and_records_size_after_success(self):
+        state = dict(subscription='sub', resource_group='rg', vm_name='vm', vm_size='Standard_B2as_v2')
+        with patch.object(module, 'az', side_effect=['Standard_B2as_v2', None, None, None]) as azure, patch.object(module, 'save_state') as saved:
+            module.apply_vm_size(state, {'vm_size': 'Standard_B8als_v2'})
+        self.assertEqual([call.args[:2] for call in azure.call_args_list],
+                         [('vm', 'show'), ('vm', 'deallocate'), ('vm', 'resize'), ('vm', 'start')])
+        self.assertEqual(state['vm_size'], 'Standard_B8als_v2')
+        saved.assert_called_once_with(state)
+
+    def test_matching_vm_size_does_not_deallocate(self):
+        state = dict(subscription='sub', resource_group='rg', vm_name='vm')
+        with patch.object(module, 'az', return_value='Standard_B8als_v2') as azure, patch.object(module, 'save_state'):
+            module.apply_vm_size(state, {'vm_size': 'Standard_B8als_v2'})
+        self.assertEqual(azure.call_count, 1)
+
+    def test_failed_resize_does_not_record_success_or_start(self):
+        state = dict(subscription='sub', resource_group='rg', vm_name='vm', vm_size='Standard_B2as_v2')
+        with patch.object(module, 'az', side_effect=['Standard_B2as_v2', None, RuntimeError('quota')]) as azure, patch.object(module, 'save_state') as saved:
+            with self.assertRaisesRegex(RuntimeError, 'quota'):
+                module.apply_vm_size(state, {'vm_size': 'Standard_B8als_v2'})
+        saved.assert_not_called()
+        self.assertEqual(state['vm_size'], 'Standard_B2as_v2')
+        self.assertFalse(any(call.args[:2] == ('vm', 'start') for call in azure.call_args_list))
+
     def test_state_is_private(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / 'state.json'
