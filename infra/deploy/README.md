@@ -22,7 +22,7 @@ Use one resource group, for example `rg-mediamesh-demo`, in a region permitted b
 your student subscription:
 
 - One Ubuntu 24.04 **x64** VM. The script defaults to
-  `Standard_B8als_v2` (8 vCPU / 16 GiB) in Sweden Central, with no GPU. Build
+  `Standard_B4as_v2` (4 vCPU / 16 GiB) in Sweden Central, with no GPU. Build
   sequentially and validate inference latency under actual load. Larger memory
   and CPU sizes are an option if measurements justify their additional cost.
 - A 64–100 GiB Standard SSD OS disk. Docker images, the shared Gemma process, the model
