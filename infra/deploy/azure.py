@@ -127,6 +127,7 @@ def state(c):
     if not STATE.exists():
         raise ValueError('No saved deployment state. Run ./deploy first; do not delete state for an existing deployment.')
     s = json.loads(STATE.read_text())
+    s.pop('_observed_vm_size', None)  # Never use a persisted observation as current Azure state.
     if any(s.get(k) != c[k] for k in ['subscription', 'resource_group', 'vm_name']):
         raise ValueError('Saved state belongs to another deployment; use its matching config')
     for key in ['storage_account', 'container', 'dns_label', 'location']:
@@ -146,6 +147,7 @@ def refresh_connection(s):
              '--resource-group', s['resource_group'], '--show-details')
     vm = next((vm for vm in vms if vm['name'] == s['vm_name']), None)
     if vm is None:
+        s.pop('_observed_vm_size', None)
         s.pop('host', None)
         s.pop('domain', None)
         s['provisioned'] = False
@@ -154,6 +156,9 @@ def refresh_connection(s):
     if not vm.get('publicIps') or not vm.get('fqdns'):
         raise ValueError('VM exists but has no public IP/DNS yet. It may still be provisioning; retry when Azure finishes.')
     s.update(host=vm['publicIps'], domain=vm['fqdns'])
+    s['_observed_vm_size'] = vm.get('hardwareProfile', {}).get('vmSize')
+    if vm.get('id'):
+        s['vm_id'] = vm['id']
     save_state(s)
     return True
 
@@ -197,6 +202,24 @@ def checkout_release(s, repository, revision):
         f'test "$(git -C {release} rev-parse HEAD)" = {shlex.quote(revision)}')
 
 
+def vm_resource_id(config):
+    return (f"/subscriptions/{config['subscription']}/resourceGroups/{config['resource_group']}"
+            f"/providers/Microsoft.Compute/virtualMachines/{config['vm_name']}")
+
+
+def verify_created_vm(config):
+    identifier = vm_resource_id(config)
+    print(f"[Azure] Verifying VM {config['vm_name']} in {config['resource_group']}", flush=True)
+    az('vm', 'wait', '--ids', identifier, '--created', '--interval', '10', '--timeout', '600')
+    vm = az('vm', 'show', '--ids', identifier, '--show-details')
+    if (vm.get('id', '').lower() != identifier.lower()
+            or vm.get('provisioningState') != 'Succeeded'
+            or not vm.get('hardwareProfile', {}).get('vmSize')
+            or not vm.get('identity', {}).get('principalId')):
+        raise ValueError('Azure did not confirm the expected VM as successfully provisioned. Check resource group Deployments/Activity log; setup is not complete.')
+    return vm
+
+
 def provision(c):
     # An explicit subscription is passed on every resource command. Never touch the old VM.
     subscription = az('account', 'show', '--subscription', c['subscription'])['id']
@@ -229,7 +252,7 @@ def provision(c):
            '--assign-identity', '--nsg', 'mediamesh-nsg', '--public-ip-sku', 'Standard',
            '--public-ip-address-allocation', 'Static', '--public-ip-address-dns-name', c['dns_label'],
            '--storage-sku', 'StandardSSD_LRS', '--os-disk-size-gb', '100', *common)
-    vm = az('vm', 'show', '--name', c['vm_name'], '--show-details', *common)
+    vm = verify_created_vm(c)
     c.update(host=vm['publicIps'], domain=vm['fqdns'])
     if not c.get('host') or not c.get('domain'):
         raise ValueError('VM has no public IP/DNS yet; retry when provisioning completes')
@@ -258,6 +281,8 @@ def provision(c):
     properties['deleteRetentionPolicy'] = {'enabled': True, 'days': 7}
     properties['isVersioningEnabled'] = True
     az('rest', '--method', 'put', '--url', url, '--body', json.dumps({'properties': properties}))
+    if not refresh_connection(c):
+        raise ValueError('VM is absent from Azure after creation. Setup is incomplete. Check the resource group Deployments/Activity log for creation failures or deletion events, then rerun ./deploy. Do not run clean.')
     c['provisioned'] = True
     save_state(c)
     print(f"Provisioned https://{c['domain']}. Google OAuth redirect URI:\n"
@@ -376,7 +401,11 @@ sudo systemctl enable --now docker
 def apply_vm_size(s, config):
     """Reconcile size only during an explicit deployment, never during stop/clean."""
     scope = ['--subscription', s['subscription'], '--resource-group', s['resource_group'], '--name', s['vm_name']]
-    actual = az('vm', 'show', *scope, '--query', 'hardwareProfile.vmSize')
+    if not refresh_connection(s):
+        raise ValueError('VM is missing; resizing was not attempted. Run ./deploy to recreate it. Do not run clean.')
+    actual = s.get('_observed_vm_size')
+    if not actual:
+        raise ValueError('Azure returned no VM size. Resizing was not attempted; check the VM resource before retrying.')
     desired = config['vm_size']
     if actual != desired:
         print(f'[Deploy] Resizing VM from {actual} to {desired}; this temporarily deallocates the VM.', flush=True)

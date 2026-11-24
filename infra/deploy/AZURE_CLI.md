@@ -279,3 +279,19 @@ than crashing. If the VM was deleted, stop/clean report that there is no VM and
 do not attempt SSH or create resources; Blob Storage is left unchanged. The next
 `./deploy` resumes provisioning using the same saved deployment identity. Keep the
 state file: deleting it would lose that association with the existing resource group.
+
+### Azure returns no VMs / NotFound
+
+An empty VM list means there is no VM visible in the queried subscription; app
+cleanup does not delete Azure VMs. The script resumes creation when the expected
+VM is absent. After create, it waits for Succeeded on the exact Azure resource ID,
+checks the returned VM identity/state, and verifies presence again before marking
+infrastructure provisioned. Size reconciliation reads the actual size from that
+VM listing rather than making a separate name-based show query. It never attempts
+resize/deallocation when the VM is missing.
+
+If Azure still reports that the VM disappeared, inspect the resource group's
+Deployments and Activity log for failed creation, policy or deletion events. The
+script reports setup incomplete rather than treating storage setup as proof of a
+working VM. No generic retry can fix an external deletion or denied creation.
+Keep the local state and retry `./deploy`; do not repeatedly clean application data.
