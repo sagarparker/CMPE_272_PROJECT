@@ -49,17 +49,30 @@ Image embeddings stay local to the ML service. Source URLs can disappear or
 change; checksum failures require reviewing the replacement and its rights.
 Keep Compose volumes to preserve users, media and indexing state.
 
-### Wikimedia thumbnail variants
+### Wikimedia thumbnail checksums
 
-Some Wikimedia thumbnail caches serve the same image with different JPEG metadata,
-so a whole-file SHA-256 can differ between the local machine and the Azure region.
-The manifest retains each original `sha256` and can list explicitly recorded
-`sha256_alternates` for the same source. Both the Seed tab and Python downloader
-accept only those pinned bytes; unknown content still fails verification. Alternate
-pins never change the canonical asset ID, so an existing seed resumes without
-creating duplicates. Three regional variants in the 20-image collection were
-identified during the Azure seed investigation. For `demo-bird-02`, the two files
-were also compared after removing metadata: compressed image bytes were identical.
-No automatic checksum refresh or checksum bypass is used. Newly observed variants
-require review and an explicit manifest update; the larger collections have not
-been exhaustively checked across Wikimedia regions.
+The UI flow is unchanged. The seed loader accepts the canonical `sha256`, explicit
+`sha256_alternates`, or the pinned `jpeg_content_sha256` for the same image.
+The last checksum uses `mediamesh-jpeg-exif-v1`: it omits non-display EXIF fields
+before the first scan but retains EXIF orientation, ICC color profiles, XMP,
+quantization/Huffman tables and the complete compressed scan stream. It is not a
+perceptual hash; changed image data, rotation or color profiles still fail.
+Unknown or malformed JPEG/EXIF data cannot use this fallback. Uploaded/stored
+files aren't rewritten; the comparison normalizes bytes only for verification.
+
+The canonical whole-file hash still determines the asset ID, so existing images
+remain recognized. Seed retries resume without clearing the database or Blob
+Storage. License and attribution fields are unchanged.
+
+Maintainers can audit and pin the complete collection locally:
+
+```sh
+python3 infra/demo/pin-jpeg-content.py --cache /tmp/mediamesh-seed-audit --write
+```
+
+This downloads public source images, first verifies their bytes against existing
+trusted whole-file pins, and derives the image-content pins only from those trusted
+files. It refuses to update the manifest if any source is unavailable, unknown or
+malformed. Omit `--write` for a dry run. It does not contact Azure, seed a catalog,
+change the UI, or automatically trust new source images. Respect Wikimedia rate
+limits; verified files are cached for subsequent runs.
