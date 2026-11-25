@@ -27,9 +27,13 @@ public class DemoManifest {
 
     public record Item(String id, String filename, String title, String description, String species,
             String location, LocalDate capturedAt, String creator, String license, String licenseUrl,
-            String sourcePage, String downloadUrl, String sha256, String domain, List<String> sha256Alternates) {
+            String sourcePage, String downloadUrl, String sha256, String domain, List<String> sha256Alternates, String jpegContentSha256) {
         public boolean acceptsSha256(String digest) {
             return sha256.equals(digest) || sha256Alternates.contains(digest);
+        }
+        public boolean acceptsContent(byte[] content) {
+            return acceptsSha256(JpegIntegrity.sha256(content)) || (!jpegContentSha256.isEmpty()
+                    && JpegIntegrity.contentSha256(content).filter(jpegContentSha256::equals).isPresent());
         }
         public UUID assetId() {
             return uuid5(NAMESPACE_URL, "mediamesh:demo:" + id + ":" + sha256);
@@ -110,12 +114,15 @@ public class DemoManifest {
                 alternates.add(alternative.asText());
             }
         }
+        String jpegSha = text(node, "jpeg_content_sha256", "");
+        if (!jpegSha.isEmpty() && !jpegSha.matches("[0-9a-f]{64}"))
+            throw new IllegalStateException("Manifest must pin a valid JPEG content SHA-256");
         String captured = text(node, "capturedAt", null);
         Item item = new Item(text(node, "id", ""), filename, text(node, "title", ""),
                 text(node, "description", null), text(node, "species", null), text(node, "location", null),
                 captured == null ? null : LocalDate.parse(captured), text(node, "creator", ""),
                 text(node, "license", ""), text(node, "license_url", null), text(node, "source_page", ""),
-                url.toString(), sha, text(node, "domain", ""), List.copyOf(alternates));
+                url.toString(), sha, text(node, "domain", ""), List.copyOf(alternates), jpegSha);
         if (item.creator().isBlank() || item.license().isBlank() || item.sourcePage().isBlank())
             throw new IllegalStateException("Missing credits: " + item.id());
         return item;
