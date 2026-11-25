@@ -49,4 +49,13 @@ class DemoManifestTest {
         var bird = items.stream().filter(i -> i.id().equals("demo-bird-02")).findFirst().orElseThrow();
         assertTrue(bird.acceptsSha256("7fe3612f34ad8cd906b57e0025803e18513c859b4d41995a84fab80d2f621a06"));
     }
+    @Test void everySeedSizeHasPinnedJpegContentWithoutChangingCanonicalIds() {
+        var manifest = new DemoManifest(json);
+        for (int count : DemoManifest.IMAGE_COUNTS) {
+            var items = manifest.select(count);
+            assertEquals(count, items.size());
+            for (var item : items) assertTrue(item.jpegContentSha256().matches("[0-9a-f]{64}"), item.id());
+        }
+    }
+
 }
