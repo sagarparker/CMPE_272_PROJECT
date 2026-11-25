@@ -9,6 +9,8 @@ import urllib.request
 from pathlib import Path
 from urllib.parse import urlparse
 
+from mediamesh_ml.jpeg_integrity import jpeg_content_sha256
+
 USER_AGENT = "MediaMesh/0.1 (CMPE272 educational local retrieval evaluation)"
 
 
@@ -52,10 +54,23 @@ def download(item: dict, directory: Path) -> Path:
     if not isinstance(alternates, list):
         raise ValueError("SHA-256 alternates must be an array")
     accepted = [expected, *alternates]
-    if any(not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value) for value in accepted):
+    if any(
+        not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value) for value in accepted
+    ):
         raise ValueError("Manifest must contain pinned SHA-256 values")
+    jpeg_pin = item.get("jpeg_content_sha256")
+    if jpeg_pin is not None and (
+        not isinstance(jpeg_pin, str) or not re.fullmatch(r"[0-9a-f]{64}", jpeg_pin)
+    ):
+        raise ValueError("Manifest must contain a pinned JPEG content SHA-256")
+
+    def verified(content):
+        return hashlib.sha256(content).hexdigest() in accepted or (
+            jpeg_pin is not None and jpeg_content_sha256(content) == jpeg_pin
+        )
+
     path = directory / item["filename"]
-    if path.exists() and hashlib.sha256(path.read_bytes()).hexdigest() in accepted:
+    if path.exists() and verified(path.read_bytes()):
         return path
     request = urllib.request.Request(item["download_url"], headers={"User-Agent": USER_AGENT})
     for attempt in range(3):
@@ -64,7 +79,7 @@ def download(item: dict, directory: Path) -> Path:
                 content = response.read(20_000_001)
             if len(content) > 20_000_000:
                 raise ValueError("Sample exceeds 20 MB download bound")
-            if hashlib.sha256(content).hexdigest() not in accepted:
+            if not verified(content):
                 raise ValueError(f"Checksum mismatch for {item['id']}; do not silently refresh")
             temporary = path.with_suffix(".part")
             temporary.write_bytes(content)
