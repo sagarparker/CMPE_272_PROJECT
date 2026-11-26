@@ -394,7 +394,10 @@ sudo systemctl enable --now docker
     print('[Deploy] Building images sequentially, then waiting for service health (up to 20 minutes)', flush=True)
     ssh(s, f'cd {release} && sudo ./infra/deploy/compose.sh config --quiet && '
            'sudo ./infra/deploy/compose.sh --parallel 1 build && '
-           'sudo ./infra/deploy/compose.sh up -d --wait --wait-timeout 1200')
+           'sudo ./infra/deploy/compose.sh up -d --wait --wait-timeout 1200 && '
+           # nginx resolves backend/keycloak once at startup; recreated upstreams get new
+           # IPs, so an unchanged frontend container would proxy to stale addresses (404s).
+           'sudo ./infra/deploy/compose.sh restart frontend')
     sync_google(s, release)
     ssh(s, f'ln -sfn {release} {REMOTE}/current && cd {release} && sudo ./infra/deploy/compose.sh ps')
     print(f'Deployed {revision} to https://{s["domain"]}. Test Google login, upload, search and playback.')
