@@ -2,6 +2,7 @@ import hashlib
 import struct
 
 import pytest
+
 from mediamesh_ml.jpeg_integrity import jpeg_content_sha256
 
 
