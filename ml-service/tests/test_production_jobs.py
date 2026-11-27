@@ -334,6 +334,17 @@ def test_caption_backfill_is_resumable_and_preserves_authored_and_concurrent_tex
         with patch.object(IndexingService, "prepare_description") as generate:
             assert backfill(settings) == 0
             generate.assert_not_called()
+    ungrounded, _ = enqueue(settings)
+    with connection(settings) as conn:
+        conn.execute("UPDATE assets SET processing_status='READY' WHERE id=%s", (ungrounded,))
+    with patch("mediamesh_ml.embeddings.create_engine", return_value=Engine()):
+        with patch.object(IndexingService, "prepare_description", return_value=None):
+            assert backfill(settings, asset_id=ungrounded) == 0
+    with connection(settings) as conn:
+        assert conn.execute(
+            "SELECT generated_description FROM assets WHERE id=%s", (ungrounded,)
+        ).fetchone() == (None,)
+        conn.execute("DELETE FROM assets WHERE id=%s", (ungrounded,))
     with connection(settings) as conn:
         rows = dict(conn.execute("SELECT id,generated_description FROM assets").fetchall())
         authored = conn.execute(
