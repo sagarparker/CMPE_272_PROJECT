@@ -33,7 +33,9 @@ class Settings(BaseSettings):
     openrouter_max_output_price: float = Field(default=0.75, gt=0)
     caption_enabled: bool = False
     caption_model: str = "google/gemma-4-26b-a4b-it"
-    caption_timeout_seconds: int = Field(default=180, ge=1, le=600)
+    # Measured: 40 calls had median 1.2 s and max 2.8 s. A hung provider fails fast and
+    # the job retries, instead of holding the single worker for minutes.
+    caption_timeout_seconds: int = Field(default=45, ge=1, le=600)
     model_name: str = Field(default="sentence-transformers/clip-ViT-B-32", min_length=1)
     model_revision: str = "327ab6726d33c0e22f920c83f2ff9e4bd38ca37f"
     embedding_dimensions: int = Field(default=512, ge=1)
