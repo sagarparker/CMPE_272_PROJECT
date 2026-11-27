@@ -175,11 +175,16 @@ def backfill(settings, *, asset_id=None, asset_ids=None):
             "AND (%s::uuid[] IS NULL OR id=ANY(%s::uuid[])) ORDER BY created_at,id",
             (scope, scope),
         ).fetchall()
-    saved = failed = skipped = 0
+    saved = failed = skipped = ungrounded = 0
     print(f"Caption backfill: {len(rows)} assets pending", flush=True)
     for number, (aid, reference, media_type) in enumerate(rows, 1):
         try:
             description = indexer.prepare_description(reference, media_type)
+            if description is None:
+                # Failed the grounding checks twice; stays searchable without one.
+                ungrounded += 1
+                print(f"[{number}/{len(rows)}] Left without a description {aid}", flush=True)
+                continue
             with connection(settings) as conn:
                 result = conn.execute(
                     "UPDATE assets SET generated_description=%s,description_model=%s, "
@@ -200,7 +205,10 @@ def backfill(settings, *, asset_id=None, asset_ids=None):
     repository.refresh_metadata_vectors(
         engine.model_version, engine.encode_document, scope
     )
-    summary = f"Caption backfill finished: {saved} saved, {skipped} skipped, {failed} failed"
+    summary = (
+        f"Caption backfill finished: {saved} saved, {skipped} skipped, "
+        f"{ungrounded} left without a description, {failed} failed"
+    )
     print(summary, flush=True)
     return int(failed > 0)
 
@@ -219,4 +227,8 @@ def main():
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    # Run through the package module so its exception classes are the ones that
+    # indexing.py catches (``python -m`` would otherwise define them twice).
+    from mediamesh_ml import captions
+
+    raise SystemExit(captions.main())
