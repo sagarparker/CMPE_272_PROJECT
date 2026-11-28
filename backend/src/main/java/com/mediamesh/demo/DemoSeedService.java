@@ -11,7 +11,6 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.security.MessageDigest;
 import java.sql.Array;
 import java.time.Duration;
 import java.time.Instant;
@@ -184,8 +183,11 @@ public class DemoSeedService {
                 }
                 if (content.length > MAX_DOWNLOAD_BYTES)
                     throw new SeedException("Image " + item.id() + " exceeds the 20 MB download limit");
-                if (!item.acceptsSha256(sha256(content)))
+                if (!item.acceptsContent(content)) {
+                    log.warn("Demo image {} checksum mismatch: file={}, jpegContent={}", item.id(),
+                            JpegIntegrity.sha256(content), JpegIntegrity.contentSha256(content).orElse("invalid"));
                     throw new SeedException("Checksum mismatch for " + item.id() + "; the downloaded file is not a pinned variant");
+                }
                 return content;
             } catch (IOException e) {
                 last = e;
@@ -225,14 +227,6 @@ public class DemoSeedService {
                 sourceArray.free();
             }
         });
-    }
-
-    private static String sha256(byte[] content) {
-        try {
-            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(content));
-        } catch (java.security.NoSuchAlgorithmException e) {
-            throw new IllegalStateException(e);
-        }
     }
 
     /** A failure whose message is safe and useful to show to the administrator. */
