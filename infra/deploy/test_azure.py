@@ -276,25 +276,25 @@ class DeploymentGuards(unittest.TestCase):
 
     def test_resize_reconciles_vm_and_records_size_after_success(self):
         state = dict(subscription='sub', resource_group='rg', vm_name='vm', vm_size='Standard_B2as_v2')
-        with patch.object(module, 'az', side_effect=['Standard_B2as_v2', None, None, None]) as azure, patch.object(module, 'save_state') as saved:
+        with patch.object(module, 'az', side_effect=[[dict(name='vm', publicIps='192.0.2.1', fqdns='test.example.org', hardwareProfile={'vmSize': 'Standard_B2as_v2'})], None, None, None]) as azure, patch.object(module, 'save_state') as saved:
             module.apply_vm_size(state, {'vm_size': 'Standard_B8als_v2'})
         self.assertEqual([call.args[:2] for call in azure.call_args_list],
-                         [('vm', 'show'), ('vm', 'deallocate'), ('vm', 'resize'), ('vm', 'start')])
+                         [('vm', 'list'), ('vm', 'deallocate'), ('vm', 'resize'), ('vm', 'start')])
         self.assertEqual(state['vm_size'], 'Standard_B8als_v2')
-        saved.assert_called_once_with(state)
+        self.assertEqual(saved.call_count, 2)
 
     def test_matching_vm_size_does_not_deallocate(self):
         state = dict(subscription='sub', resource_group='rg', vm_name='vm')
-        with patch.object(module, 'az', return_value='Standard_B8als_v2') as azure, patch.object(module, 'save_state'):
+        with patch.object(module, 'az', return_value=[dict(name='vm', publicIps='192.0.2.1', fqdns='test.example.org', hardwareProfile={'vmSize': 'Standard_B8als_v2'})]) as azure, patch.object(module, 'save_state'):
             module.apply_vm_size(state, {'vm_size': 'Standard_B8als_v2'})
         self.assertEqual(azure.call_count, 1)
 
     def test_failed_resize_does_not_record_success_or_start(self):
         state = dict(subscription='sub', resource_group='rg', vm_name='vm', vm_size='Standard_B2as_v2')
-        with patch.object(module, 'az', side_effect=['Standard_B2as_v2', None, RuntimeError('quota')]) as azure, patch.object(module, 'save_state') as saved:
+        with patch.object(module, 'az', side_effect=[[dict(name='vm', publicIps='192.0.2.1', fqdns='test.example.org', hardwareProfile={'vmSize': 'Standard_B2as_v2'})], None, RuntimeError('quota')]) as azure, patch.object(module, 'save_state') as saved:
             with self.assertRaisesRegex(RuntimeError, 'quota'):
                 module.apply_vm_size(state, {'vm_size': 'Standard_B8als_v2'})
-        saved.assert_not_called()
+        self.assertEqual(saved.call_count, 1)  # Address refresh only; failed target size isn't saved.
         self.assertEqual(state['vm_size'], 'Standard_B2as_v2')
         self.assertFalse(any(call.args[:2] == ('vm', 'start') for call in azure.call_args_list))
 
@@ -332,6 +332,64 @@ class DeploymentGuards(unittest.TestCase):
             module.main()
             ssh.assert_not_called()
             provision.assert_not_called()
+
+    def test_vm_creation_is_verified_by_exact_id_and_success_state(self):
+        config = dict(subscription='sub', resource_group='rg', vm_name='vm')
+        identifier = module.vm_resource_id(config)
+        vm = dict(id=identifier, provisioningState='Succeeded',
+                  hardwareProfile={'vmSize': 'Standard_B4as_v2'}, identity={'principalId': 'principal'})
+        with patch.object(module, 'az', side_effect=[None, vm]) as azure:
+            self.assertEqual(module.verify_created_vm(config), vm)
+        self.assertIn('--created', azure.call_args_list[0].args)
+        self.assertEqual(azure.call_args_list[1].args, ('vm', 'show', '--ids', identifier, '--show-details'))
+
+    def test_wrong_resource_or_failed_creation_is_not_reported_as_success(self):
+        config = dict(subscription='sub', resource_group='rg', vm_name='vm')
+        for response in [{}, {'id': module.vm_resource_id(config), 'provisioningState': 'Failed'}]:
+            with patch.object(module, 'az', side_effect=[None, response]):
+                with self.assertRaisesRegex(ValueError, 'did not confirm'):
+                    module.verify_created_vm(config)
+
+    def test_missing_vm_does_not_attempt_resize_or_start(self):
+        state = dict(subscription='sub', resource_group='rg', vm_name='vm', provisioned=True)
+        with patch.object(module, 'az', return_value=[]) as azure, patch.object(module, 'save_state'):
+            with self.assertRaisesRegex(ValueError, 'VM is missing'):
+                module.apply_vm_size(state, {'vm_size': 'Standard_B4as_v2'})
+        self.assertEqual(azure.call_count, 1)
+        self.assertFalse(state['provisioned'])
+
+    def test_disappearing_vm_never_leaves_provisioning_marked_complete(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path, _ = self.config(folder)
+            config = module.load_config(path)
+            key = Path(folder) / 'key'
+            key.touch()
+            Path(str(key) + '.pub').write_text('ssh-ed25519 fixture')
+            config['ssh_key'] = str(key)
+            config['subscription'] = 'sub'
+            vm = dict(id=module.vm_resource_id(config), name=config['vm_name'],
+                      provisioningState='Succeeded', publicIps='192.0.2.1', fqdns='host.example.org',
+                      hardwareProfile={'vmSize': 'Standard_B4as_v2'}, identity={'principalId': 'principal'})
+            state = Path(folder) / 'state.json'
+            def azure(*args):
+                if args[:2] == ('account', 'show'):
+                    return {'id': 'sub'}
+                if args[:2] == ('group', 'exists'):
+                    return False
+                if args[:2] == ('vm', 'list'):
+                    return []  # Absent initially AND after apparently successful creation.
+                if args[:2] == ('vm', 'show'):
+                    return vm
+                if args[:3] == ('storage', 'account', 'show'):
+                    return {'id': '/storage/fixture'}
+                if args[:3] == ('role', 'assignment', 'list'):
+                    return []
+            with patch.object(module, 'STATE', state), patch.object(module, 'az', side_effect=azure) as calls:
+                with self.assertRaisesRegex(ValueError, 'VM is absent from Azure after creation'):
+                    module.provision(config)
+            self.assertFalse(json.loads(state.read_text())['provisioned'])
+            self.assertNotIn('host', json.loads(state.read_text()))
+            self.assertTrue(any(call.args[:2] == ('vm', 'create') for call in calls.call_args_list))
 
     def test_state_is_private(self):
         with tempfile.TemporaryDirectory() as folder:
