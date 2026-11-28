@@ -129,12 +129,12 @@ flowchart TB
     Search -->|Query + saved captions; batch accept/reject| Router
 ```
 
-This describes **`compose.yaml`**, the current integrated stack. The separate
-[Azure deployment reference](docs/architecture/azure-deployment-architecture.html)
-tracks `compose.deploy.yaml`, which still defaults to CLIP and does not yet wire
-in the shared EmbeddingGemma service or hybrid verification. Deploying that file
-unchanged does **not** reproduce the local hybrid search path. See the
-[deployment gap](infra/deploy/README.md#search-parity-with-the-integrated-stack).
+Both `compose.yaml` and `compose.deploy.yaml` now configure shared EmbeddingGemma 2,
+80/20 image/metadata ranking, and OpenRouter caption verification. The Azure
+profile uses real Blob Storage and HTTPS. Existing CLIP catalogs need reindexing
+before Gemma search can find their images; see the
+[deployment migration guide](infra/deploy/README.md#search-parity-with-the-integrated-stack).
+The VM's startup, memory use and latency must still be validated on Azure.
 
 **Security boundary:** Only the Caddy gateway is public (ports 80/443); Keycloak's admin console, metrics, the database and the Python services are not reachable from the internet. The browser never accesses internal Python endpoints directly. The backend validates JWTs and verifies current role assignments for each protected action. Media objects are private. SAS URLs are scoped and short-lived (15-minute create-only upload, 60-second read); role revocation cannot invalidate an already-issued URL before it expires.
 

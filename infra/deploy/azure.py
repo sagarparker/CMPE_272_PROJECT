@@ -60,6 +60,7 @@ CONFIG_KEYS = {
     'admin_email': 'ADMIN_EMAIL', 'certificate_email': 'ACME_EMAIL',
     'ssh_key': 'AZURE_SSH_KEY',
     'ssh_user': 'AZURE_SSH_USER', 'vm_size': 'AZURE_VM_SIZE',
+    'search_min_similarity': 'ML_SEARCH_MIN_SIMILARITY', 'request_timeout': 'ML_REQUEST_TIMEOUT',
 }
 
 
@@ -67,7 +68,8 @@ def load_config(path):
     values = read_env(path)
     c = {key: values[variable] for key, variable in CONFIG_KEYS.items() if values.get(variable)}
     for key, default in {'location': 'swedencentral', 'ssh_key': '~/.ssh/mediamesh',
-                         'ssh_user': 'azureuser', 'vm_size': 'Standard_B2as_v2', 'container': 'mediamesh'}.items():
+                         'ssh_user': 'azureuser', 'vm_size': 'Standard_B2as_v2', 'container': 'mediamesh',
+                         'search_min_similarity': '0.67', 'request_timeout': '40s'}.items():
         c.setdefault(key, default)
     required = ['subscription', 'resource_group', 'location', 'vm_name', 'dns_label',
                 'storage_account', 'admin_email', 'certificate_email', 'ssh_key']
@@ -84,6 +86,14 @@ def load_config(path):
             raise ValueError(f'Invalid {CONFIG_KEYS[name]} in deployment env file')
     if not re.fullmatch(r'[a-z0-9](?:[a-z0-9]|-(?!-)){1,61}[a-z0-9]', c['container']):
         raise ValueError('Invalid AZURE_STORAGE_CONTAINER')
+    try:
+        valid_similarity = -1 <= float(c['search_min_similarity']) <= 1
+    except ValueError:
+        valid_similarity = False
+    if not valid_similarity:
+        raise ValueError('ML_SEARCH_MIN_SIMILARITY must be a number between -1 and 1')
+    if not re.fullmatch(r'[1-9][0-9]*(?:ms|s)', c['request_timeout']):
+        raise ValueError('ML_REQUEST_TIMEOUT must be a positive duration, e.g. 40s or 1500ms')
     c['ssh_key'] = str(Path(c['ssh_key']).expanduser().resolve())
     if not re.fullmatch(r'[a-z_][a-z0-9_-]*', c['ssh_user']):
         raise ValueError('Invalid SSH username')
@@ -98,6 +108,10 @@ def deployment_credentials(path):
         if not value or any(ch in value for ch in "\n\r'\\"):
             raise ValueError(f'{name} must be set in the deployment env file, on one line without single quotes or backslashes')
         credentials[name] = value
+    token = values.get('HF_TOKEN', '')
+    if any(ch in token for ch in "\n\r'\\"):
+        raise ValueError('HF_TOKEN must be a single-line token without single quotes or backslashes')
+    credentials['HF_TOKEN'] = token
     return credentials
 
 
@@ -121,6 +135,8 @@ def state(c):
     # Saved state identifies infrastructure; current local settings control runtime configuration.
     for key in ['admin_email', 'certificate_email', 'ssh_key', 'ssh_user']:
         s[key] = c[key]
+    s['search_min_similarity'] = c.get('search_min_similarity', '0.67')
+    s['request_timeout'] = c.get('request_timeout', '40s')
     return s
 
 
@@ -230,7 +246,9 @@ def provision(c):
 
 
 def sync_runtime(s, credentials):
-    runtime = {**credentials, 'ADMIN_EMAIL': s['admin_email'], 'ACME_EMAIL': s['certificate_email']}
+    runtime = {**credentials, 'ADMIN_EMAIL': s['admin_email'], 'ACME_EMAIL': s['certificate_email'],
+               'ML_SEARCH_MIN_SIMILARITY': s.get('search_min_similarity', '0.67'),
+               'ML_REQUEST_TIMEOUT': s.get('request_timeout', '40s')}
     for name in ['ADMIN_EMAIL', 'ACME_EMAIL']:
         if not re.fullmatch(r'[a-zA-Z0-9._+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}', runtime[name]):
             raise ValueError(f'Invalid {name} in deployment env file')
@@ -409,7 +427,7 @@ def ensure_ssh_key(c):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--env-file', default=str(ROOT / '.env.deploy'), help='Local dotenv file (default: project .env.deploy)')
-    p.add_argument('action', choices=['auto', 'provision', 'deploy', 'configure', 'clean', 'logs', 'status', 'restart', 'stop', 'vm-stop', 'vm-start'])
+    p.add_argument('action', choices=['auto', 'provision', 'deploy', 'configure', 'reindex', 'clean', 'logs', 'status', 'restart', 'stop', 'vm-stop', 'vm-start'])
     p.add_argument('services', nargs='*')
     p.add_argument('--yes', action='store_true', help='Confirm destructive cleanup for the clean action')
     args = p.parse_args()
@@ -429,7 +447,7 @@ def main():
     c['subscription'] = az('account', 'show', '--subscription', c['subscription'])['id']
     if args.services and args.action not in ['restart', 'logs']:
         p.error('Service names are supported only for restart and logs')
-    allowed = {'edge', 'frontend', 'backend', 'postgres', 'keycloak', 'ml-api', 'ml-worker', 'prometheus'}
+    allowed = {'edge', 'frontend', 'backend', 'postgres', 'keycloak', 'ml-api', 'ml-worker', 'gemma-embed', 'prometheus'}
     if set(args.services) - allowed:
         p.error('Unknown service name')
     if args.action == 'auto':
@@ -448,6 +466,10 @@ def main():
     s = state(c)
     if args.action == 'deploy':
         deploy(s, credentials)
+    elif args.action == 'reindex':
+        ssh(s, f'cd {REMOTE}/current && '
+               'sudo ./infra/deploy/compose.sh exec -T ml-worker python -m mediamesh_ml.reindex && '
+               'sudo ./infra/deploy/compose.sh exec -T ml-worker python -m mediamesh_ml.captions backfill')
     elif args.action == 'clean':
         clean(s, confirmed=args.yes)
     elif args.action == 'configure':

@@ -38,11 +38,11 @@ Site: <code>https://mediamesh-demo-bf5064f9.swedencentral.cloudapp.azure.com</co
 <strong>Profile-specific reference, not the current hybrid-search diagram.</strong>
 <p>The current architecture is documented with Mermaid directly in
 <a href="../../README.md#system-architecture">the root README</a> and explained in
-<a href="README.md">the architecture guide</a>. The standalone Azure manifest still
-uses CLIP, without the shared EmbeddingGemma 2 service or hybrid verification.
-Its worker now supports hosted OpenRouter captions, an external dependency not
-shown in this older infrastructure illustration. No live cloud deployment has
-been verified by this documentation update.</p>
+<a href="README.md">the architecture guide</a>. The Azure manifest now uses the shared EmbeddingGemma 2 service, hybrid ranking
+and OpenRouter caption verification, matching the root stack. The CLIP components
+in the illustration below are historical; use the linked current architecture
+guide for the updated search path. This code/configuration update has not been
+validated by a live Azure search migration.</p>
 </aside>
 
 <svg viewBox="0 0 1600 1170" role="img" aria-label="MediaMesh Azure deployment diagram">
