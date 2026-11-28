@@ -21,6 +21,9 @@ def settings(**kwargs):
                     openrouter_api_key=SecretStr("private-test-key"), **kwargs)
 
 
+FIELD = "A green field stretches to a flat horizon. The grass is short and evenly lit."
+
+
 def response(text, finish="stop"):
     return io.BytesIO(json.dumps({"choices": [{"finish_reason": finish,
                                               "message": {"content": text}}]}).encode())
@@ -36,17 +39,17 @@ def test_hosted_caption_uses_bounded_images_and_secret_header(tmp_path):
         assert request.get_header("Authorization") == "Bearer private-test-key"
         assert b"private-test-key" not in request.data
         assert "options" not in payload and "think" not in payload
-        assert payload["max_tokens"] == 220
+        assert payload["max_tokens"] == 300
         assert payload["reasoning"] == {"enabled": False}
         assert payload["provider"]["max_price"] == {"prompt": 0.2, "completion": 0.75}
         url = payload["messages"][0]["content"][1]["image_url"]["url"]
         with Image.open(io.BytesIO(base64.b64decode(url.split(",", 1)[1]))) as image:
             assert max(image.size) == 768
-        return response("A green field.")
+        return response(FIELD)
 
     with patch("mediamesh_ml.openrouter.urlopen", side_effect=respond):
         description = VisualDescriber(settings()).describe([photo])
-    assert description.text == "A green field."
+    assert description.text == FIELD
     assert description.model == "google/gemma-4-26b-a4b-it"
     assert "private-test-key" not in repr(settings())
 
