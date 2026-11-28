@@ -245,7 +245,7 @@ class DeploymentGuards(unittest.TestCase):
             sleep.assert_not_called()
 
     def test_configure_does_not_build_or_fetch_source(self):
-        with patch('sys.argv', ['azure.py', 'configure']), patch.object(module, 'load_config', return_value={'subscription': 'sub'}), patch.object(module, 'deployment_credentials', return_value={}), patch.object(module, 'az', return_value={'id': 'sub'}), patch.object(module, 'state', return_value={}), patch.object(module, 'sync_runtime') as sync, patch.object(module, 'sync_google'), patch.object(module, 'published_release') as source, patch.object(module, 'ssh') as ssh:
+        with patch('sys.argv', ['azure.py', 'configure']), patch.object(module, 'load_config', return_value={'subscription': 'sub'}), patch.object(module, 'deployment_credentials', return_value={}), patch.object(module, 'az', return_value={'id': 'sub'}), patch.object(module, 'state', return_value={}), patch.object(module, 'refresh_connection', return_value=True), patch.object(module, 'sync_runtime') as sync, patch.object(module, 'sync_google'), patch.object(module, 'published_release') as source, patch.object(module, 'ssh') as ssh:
             module.main()
             sync.assert_called_once()
             source.assert_not_called()
@@ -302,6 +302,36 @@ class DeploymentGuards(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             path, _ = self.config(folder)
             self.assertEqual(module.load_config(path)['vm_size'], 'Standard_B4as_v2')
+
+    def test_incomplete_state_recovers_host_without_creating_resources(self):
+        incomplete = dict(subscription='sub', resource_group='rg', vm_name='vm', provisioned=False)
+        vm = dict(name='vm', publicIps='192.0.2.1', fqdns='host.example.org')
+        with patch.object(module, 'az', return_value=[vm]) as azure, patch.object(module, 'save_state'):
+            self.assertTrue(module.refresh_connection(incomplete))
+        self.assertEqual(incomplete['host'], '192.0.2.1')
+        self.assertEqual(incomplete['domain'], 'host.example.org')
+        self.assertEqual(azure.call_args.args[:2], ('vm', 'list'))
+        self.assertFalse(incomplete['provisioned'])
+
+    def test_deleted_vm_marks_stale_state_for_reprovisioning(self):
+        old = dict(subscription='sub', resource_group='rg', vm_name='vm', provisioned=True,
+                   host='192.0.2.1', domain='old.example.org')
+        with patch.object(module, 'az', return_value=[]), patch.object(module, 'save_state'):
+            self.assertFalse(module.refresh_connection(old))
+        self.assertFalse(old['provisioned'])
+        self.assertNotIn('host', old)
+
+    def test_ssh_missing_host_is_a_recovery_error_not_keyerror(self):
+        with patch.object(module, 'run') as command:
+            with self.assertRaisesRegex(ValueError, 'Run ./deploy to resume'):
+                module.ssh({}, 'true')
+            command.assert_not_called()
+
+    def test_clean_with_missing_vm_does_not_try_ssh_or_provision(self):
+        with patch('sys.argv', ['azure.py', 'clean', '--yes']), patch.object(module, 'load_config', return_value={'subscription': 'sub'}), patch.object(module, 'az', return_value={'id': 'sub'}), patch.object(module, 'state', return_value={}), patch.object(module, 'refresh_connection', return_value=False), patch.object(module, 'ssh') as ssh, patch.object(module, 'provision') as provision:
+            module.main()
+            ssh.assert_not_called()
+            provision.assert_not_called()
 
     def test_state_is_private(self):
         with tempfile.TemporaryDirectory() as folder:
