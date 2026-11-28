@@ -295,3 +295,16 @@ Deployments and Activity log for failed creation, policy or deletion events. The
 script reports setup incomplete rather than treating storage setup as proof of a
 working VM. No generic retry can fix an external deletion or denied creation.
 Keep the local state and retry `./deploy`; do not repeatedly clean application data.
+
+### VM exists but SSH times out
+
+A Succeeded provisioning state does not prove the guest SSH service is reachable.
+Deployment starts a stopped/deallocated VM even if its size already matches,
+checks that the intended NSG is associated with the actual NIC (including reused
+NICs), and ensures the configured public TCP 22 rule exists before waiting for SSH.
+Each SSH attempt prints its actual error. Authentication errors point to ssh-add
+or the authorized key; timeouts indicate boot/network/SSH-service reachability.
+Subnet security rules, guest firewall/service failures, or a client network that
+blocks outbound SSH can still prevent access; the script does not silently disable
+those controls. Use Azure VM boot diagnostics/Networking to inspect them. Do not
+reset data to resolve an SSH timeout. Retry `./deploy` after correcting connectivity.

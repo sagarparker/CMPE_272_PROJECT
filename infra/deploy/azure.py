@@ -157,6 +157,8 @@ def refresh_connection(s):
         raise ValueError('VM exists but has no public IP/DNS yet. It may still be provisioning; retry when Azure finishes.')
     s.update(host=vm['publicIps'], domain=vm['fqdns'])
     s['_observed_vm_size'] = vm.get('hardwareProfile', {}).get('vmSize')
+    s['power_state'] = vm.get('powerState', '')
+    s['nic_ids'] = [nic['id'] for nic in vm.get('networkProfile', {}).get('networkInterfaces', [])]
     if vm.get('id'):
         s['vm_id'] = vm['id']
     save_state(s)
@@ -412,24 +414,47 @@ def apply_vm_size(s, config):
         az('vm', 'deallocate', *scope)
         az('vm', 'resize', *scope, '--size', desired)
         az('vm', 'start', *scope)
+    elif s.get('power_state', '').lower() in ['vm deallocated', 'vm stopped']:
+        print('[Deploy] Starting the existing stopped VM before SSH', flush=True)
+        az('vm', 'start', *scope)
     s['vm_size'] = desired
     save_state(s)
 
 
+def ensure_ssh_network(s):
+    """Associate the intended NSG with the actual NIC, including reused NICs."""
+    nsg = az('network', 'nsg', 'show', '--subscription', s['subscription'],
+             '--resource-group', s['resource_group'], '--name', 'mediamesh-nsg')
+    az('network', 'nsg', 'rule', 'create', '--subscription', s['subscription'],
+       '--resource-group', s['resource_group'], '--nsg-name', 'mediamesh-nsg',
+       '--name', 'SSH', '--priority', '100', '--access', 'Allow', '--protocol', 'Tcp',
+       '--direction', 'Inbound', '--source-address-prefixes', '*', '--destination-port-ranges', '22')
+    if not s.get('nic_ids'):
+        raise ValueError('Azure returned no NIC for the VM; cannot verify SSH networking. Inspect the VM network interface in Azure.')
+    for identifier in s['nic_ids']:
+        nic = az('network', 'nic', 'show', '--ids', identifier)
+        attached = (nic.get('networkSecurityGroup') or {}).get('id', '')
+        if attached.lower() != nsg['id'].lower():
+            print('[Deploy] Associating the deployment NSG with the VM network interface', flush=True)
+            az('network', 'nic', 'update', '--ids', identifier, '--network-security-group', nsg['id'])
+
+
 def wait_for_ssh(s):
-    print('[Deploy] Waiting for SSH readiness (up to 2 minutes)', flush=True)
+    print(f"[Deploy] Waiting for SSH at {s['host']}:22 (up to 2 minutes)", flush=True)
     for attempt in range(12):
         result = subprocess.run(['ssh', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=accept-new',
-                                 '-o', 'ConnectTimeout=5', '-i', s['ssh_key'],
+                                 '-o', 'ConnectTimeout=5', '-o', 'IdentitiesOnly=yes', '-i', s['ssh_key'],
                                  f"{s['ssh_user']}@{s['host']}", 'true'],
                                 stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
         if result.returncode == 0:
             return
         if 'Permission denied' in result.stderr:
             raise ValueError('SSH key authentication failed. If your key has a passphrase, run ssh-add with AZURE_SSH_KEY, then retry.')
+        detail = (result.stderr or 'SSH returned no diagnostic output').strip()
+        print(f'[SSH {attempt + 1}/12] {detail}', flush=True)
         if attempt < 11:
             time.sleep(5)
-    raise ValueError('SSH is not reachable yet. Check VM running state and port 22, then rerun ./deploy.')
+    raise ValueError(f'SSH connection failed to {s["host"]}:22. Last error: {detail}. No application deployment was started. Check VM boot/SSH service, NIC/subnet firewall rules and client network access; do not run clean.')
 
 
 def clean(s, confirmed=False):
@@ -522,6 +547,7 @@ def main():
         s = state(c)
         print('Google OAuth redirect URI: ' + f'https://{s["domain"]}/auth/realms/mediamesh/broker/google/endpoint')
         apply_vm_size(s, c)
+        ensure_ssh_network(s)
         wait_for_ssh(s)
         deploy(s, credentials, source)
         return
@@ -537,6 +563,7 @@ def main():
         raise ValueError('The configured VM does not exist. Run ./deploy to recreate it and resume setup.')
     if args.action == 'deploy':
         apply_vm_size(s, c)
+        ensure_ssh_network(s)
         wait_for_ssh(s)
         deploy(s, credentials, source)
     elif args.action == 'reindex':

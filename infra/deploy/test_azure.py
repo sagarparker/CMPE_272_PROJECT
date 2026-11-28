@@ -391,6 +391,33 @@ class DeploymentGuards(unittest.TestCase):
             self.assertNotIn('host', json.loads(state.read_text()))
             self.assertTrue(any(call.args[:2] == ('vm', 'create') for call in calls.call_args_list))
 
+    def test_stopped_vm_starts_even_when_size_matches(self):
+        state = dict(subscription='sub', resource_group='rg', vm_name='vm')
+        vm = dict(name='vm', publicIps='192.0.2.1', fqdns='host.example.org',
+                  hardwareProfile={'vmSize': 'Standard_B4as_v2'}, powerState='VM deallocated')
+        with patch.object(module, 'az', side_effect=[[vm], None]) as azure, patch.object(module, 'save_state'):
+            module.apply_vm_size(state, {'vm_size': 'Standard_B4as_v2'})
+        self.assertEqual([call.args[:2] for call in azure.call_args_list], [('vm', 'list'), ('vm', 'start')])
+
+    def test_reused_nic_gets_intended_nsg(self):
+        state = dict(subscription='sub', resource_group='rg', nic_ids=['/nic/fixture'])
+        with patch.object(module, 'az', side_effect=[{'id': '/nsg/expected'}, None, {'networkSecurityGroup': None}, None]) as azure:
+            module.ensure_ssh_network(state)
+        self.assertEqual(azure.call_args.args, ('network', 'nic', 'update', '--ids', '/nic/fixture', '--network-security-group', '/nsg/expected'))
+
+    def test_correct_nic_association_is_not_replaced(self):
+        state = dict(subscription='sub', resource_group='rg', nic_ids=['/nic/fixture'])
+        with patch.object(module, 'az', side_effect=[{'id': '/nsg/expected'}, None, {'networkSecurityGroup': {'id': '/NSG/EXPECTED'}}]) as azure:
+            module.ensure_ssh_network(state)
+        self.assertEqual(azure.call_count, 3)
+
+    def test_ssh_timeout_reports_actual_error(self):
+        state = dict(host='192.0.2.1', ssh_key='/key', ssh_user='azureuser')
+        failure = subprocess.CompletedProcess([], 255, stderr='ssh: connect to host 192.0.2.1 port 22: Operation timed out')
+        with patch.object(module.subprocess, 'run', return_value=failure), patch.object(module.time, 'sleep'):
+            with self.assertRaisesRegex(ValueError, 'Operation timed out.*do not run clean'):
+                module.wait_for_ssh(state)
+
     def test_state_is_private(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / 'state.json'
