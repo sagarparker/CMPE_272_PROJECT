@@ -46,7 +46,7 @@ services:
       HF_HOME: /data/models
       ML_MODEL_CACHE: /data/models
       HF_TOKEN: ${HF_TOKEN:-}
-      OMP_NUM_THREADS: '2'
+      OMP_NUM_THREADS: '4'
     volumes: [model-cache:/data/models]
     healthcheck:
       test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://localhost:8000/ready',timeout=2)"]

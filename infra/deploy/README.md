@@ -21,8 +21,8 @@ unrelated schema migration; cloud object keys still begin with `assets/`.
 Use one resource group, for example `rg-mediamesh-demo`, in a region permitted by
 your student subscription:
 
-- One Ubuntu 24.04 **x64** VM. The student demo currently uses
-  `Standard_B2as_v2` (2 vCPU / 8 GiB) in Sweden Central, with no GPU. Build
+- One Ubuntu 24.04 **x64** VM. The script defaults to
+  `Standard_B8als_v2` (8 vCPU / 16 GiB) in Sweden Central, with no GPU. Build
   sequentially and validate inference latency under actual load. Larger memory
   and CPU sizes are an option if measurements justify their additional cost.
 - A 64–100 GiB Standard SSD OS disk. Docker images, the shared Gemma process, the model
@@ -275,7 +275,7 @@ requires saved captions and a working OpenRouter key.
 
 `./deploy configure` applies supported env settings; it does not install a new
 search service or migrate vectors. Use `./deploy` for this code/configuration update.
-The default 8 GiB VM has not been load-tested with this deployment: measure memory,
+The default 16 GiB VM has not been load-tested with this deployment: measure memory,
 model startup and concurrent indexing/search before resizing. A 40-second dependency
 deadline does not guarantee the two-second search SLO. No live Azure migration or
 resource changes were performed by this repository update.
