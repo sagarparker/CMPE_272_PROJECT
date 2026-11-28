@@ -2,6 +2,7 @@ import hashlib
 import json
 
 import pytest
+
 from mediamesh_ml.dataset import download, read_manifest
 
 
@@ -69,8 +70,9 @@ def test_invalid_alternate_pins_are_rejected(tmp_path, alternates):
 def test_metadata_variant_download_uses_pinned_jpeg_content(tmp_path, monkeypatch):
     from io import BytesIO
 
-    from mediamesh_ml.jpeg_integrity import jpeg_content_sha256
     from test_jpeg_integrity import jpeg
+
+    from mediamesh_ml.jpeg_integrity import jpeg_content_sha256
 
     original, variant = jpeg(), jpeg(metadata=b"other cache metadata")
     item = {
