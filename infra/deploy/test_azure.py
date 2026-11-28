@@ -298,6 +298,11 @@ class DeploymentGuards(unittest.TestCase):
         self.assertEqual(state['vm_size'], 'Standard_B2as_v2')
         self.assertFalse(any(call.args[:2] == ('vm', 'start') for call in azure.call_args_list))
 
+    def test_default_vm_has_four_vcpus_and_sixteen_gib(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path, _ = self.config(folder)
+            self.assertEqual(module.load_config(path)['vm_size'], 'Standard_B4as_v2')
+
     def test_state_is_private(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / 'state.json'
