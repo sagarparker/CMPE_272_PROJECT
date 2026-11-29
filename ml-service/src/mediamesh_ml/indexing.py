@@ -52,8 +52,15 @@ class IndexingService:
             with self.video_sampler.extract(path) as frames:
                 if not frames:
                     raise ValueError("Video has no frames to describe")
-                indexes = sorted({0, len(frames) // 2, len(frames) - 1})
-                return self.describer.describe([frames[i].path for i in indexes])
+                # Up to five stills spread evenly from the first to the last sampled
+                # frame, so the description covers the whole clip in order.
+                count = min(5, len(frames))
+                indexes = sorted({round(i * (len(frames) - 1) / max(count - 1, 1))
+                                  for i in range(count)})
+                return self.describer.describe(
+                    [frames[i].path for i in indexes],
+                    timestamps=[frames[i].timestamp_seconds for i in indexes],
+                )
 
     def index_image(self, asset_id: UUID, reference: str) -> list[VectorRecord]:
         records = self.prepare_image(asset_id, reference)
