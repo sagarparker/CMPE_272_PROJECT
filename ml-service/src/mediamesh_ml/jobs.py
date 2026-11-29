@@ -8,13 +8,17 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 from mediamesh_ml.config import Settings
-from mediamesh_ml.contracts import ClaimedJob, GeneratedDescription, VectorRecord
+from mediamesh_ml.contracts import ClaimedJob, GeneratedDescription, MetadataVector, VectorRecord
 from mediamesh_ml.database import connection
-from mediamesh_ml.vectors import replace_in_transaction
+from mediamesh_ml.vectors import metadata_text, replace_in_transaction, save_metadata_in_transaction
 
 
 class StaleClaim(RuntimeError):
     """A recovered/reassigned job cannot be completed by its former owner."""
+
+
+class MetadataChanged(RuntimeError):
+    """Retry a snapshot whose source text changed during model inference."""
 
 
 def initialize_local_jobs(settings: Settings):
@@ -39,6 +43,7 @@ class PostgresJobStore:
         self.jobs_table = "public.index_jobs" if settings.production_mode else "ml_dev.index_jobs"
         self.states_table = "public.assets" if settings.production_mode else "ml_dev.asset_states"
         self.state_key = "id" if settings.production_mode else "asset_id"
+        self.job_type_sql = "job_type" if settings.production_mode else "'media'"
 
     def enqueue(self, asset_id: UUID, reference: str, media_type: str) -> UUID:
         if self.settings.production_mode:
@@ -74,11 +79,24 @@ class PostgresJobStore:
 
     def _recover(self, conn):
         expired = conn.execute(
-            f"SELECT id, asset_id, attempts, max_attempts FROM {self.jobs_table} "
+            f"SELECT id, asset_id FROM {self.jobs_table} "
             "WHERE status='PROCESSING' AND lease_expires_at<=clock_timestamp() "
-            "ORDER BY lease_expires_at LIMIT 100 FOR UPDATE SKIP LOCKED"
+            "ORDER BY lease_expires_at LIMIT 100"
         ).fetchall()
-        for jid, aid, attempts, maximum in expired:
+        for jid, aid in expired:
+            # Keep asset-before-job lock ordering consistent with completion/catalog edits.
+            if not conn.execute(
+                "SELECT id FROM public.assets WHERE id=%s FOR UPDATE SKIP LOCKED", (aid,)
+            ).fetchone():
+                continue
+            row = conn.execute(
+                f"SELECT attempts, max_attempts, {self.job_type_sql} FROM {self.jobs_table} "
+                "WHERE id=%s AND status='PROCESSING' "
+                "AND lease_expires_at<=clock_timestamp() FOR UPDATE SKIP LOCKED", (jid,),
+            ).fetchone()
+            if row is None:
+                continue
+            attempts, maximum, job_type = row
             terminal = attempts >= maximum
             conn.execute(
                 f"UPDATE {self.jobs_table} SET status=%s, claim_token=NULL, lease_expires_at=NULL, "
@@ -86,10 +104,12 @@ class PostgresJobStore:
                 "last_error='LeaseExpired' WHERE id=%s",
                 ("FAILED" if terminal else "PENDING", self._delay(attempts), jid),
             )
-            conn.execute(
-                f"UPDATE {self.states_table} SET processing_status=%s WHERE {self.state_key}=%s",
-                ("FAILED" if terminal else "PROCESSING", aid),
-            )
+            if job_type == "media":
+                conn.execute(
+                    f"UPDATE {self.states_table} SET processing_status=%s "
+                    f"WHERE {self.state_key}=%s",
+                    ("FAILED" if terminal else "PROCESSING", aid),
+                )
 
     def _delay(self, attempt):
         return min(
@@ -98,12 +118,18 @@ class PostgresJobStore:
         )
 
     def claim(self) -> ClaimedJob | None:
+        compatible_jobs = (
+            "AND job_type='media' "
+            if self.settings.production_mode and self.settings.embedding_model != "embeddinggemma2"
+            else ""
+        )
         with connection(self.settings) as conn:
             self._recover(conn)
             row = conn.execute(
-                "SELECT id, asset_id, media_reference, media_type, attempts "
+                f"SELECT id, asset_id, media_reference, media_type, attempts, {self.job_type_sql} "
                 f"FROM {self.jobs_table} WHERE status='PENDING' AND attempts<max_attempts "
-                "AND available_at<=clock_timestamp() ORDER BY available_at, created_at, id "
+                f"AND available_at<=clock_timestamp() {compatible_jobs}"
+                "ORDER BY available_at, created_at, id "
                 "LIMIT 1 FOR UPDATE SKIP LOCKED"
             ).fetchone()
             if not row:
@@ -115,7 +141,7 @@ class PostgresJobStore:
                 "WHERE id=%s",
                 (token, self.settings.job_lease_seconds, row[0]),
             )
-            return ClaimedJob(row[0], row[1], row[2], row[3], str(token), row[4] + 1)
+            return ClaimedJob(row[0], row[1], row[2], row[3], str(token), row[4] + 1, row[5])
 
     def renew(self, job: ClaimedJob) -> bool:
         with connection(self.settings) as conn:
@@ -130,18 +156,22 @@ class PostgresJobStore:
 
     def _require_claim(self, conn, job):
         row = conn.execute(
-            f"SELECT asset_id, media_type, attempts FROM {self.jobs_table} WHERE id=%s "
+            f"SELECT asset_id, media_type, attempts, {self.job_type_sql} "
+            f"FROM {self.jobs_table} WHERE id=%s "
             "AND claim_token=%s AND status='PROCESSING' "
             "AND lease_expires_at>clock_timestamp() FOR UPDATE",
             (job.job_id, UUID(job.claim_token)),
         ).fetchone()
-        if not row or row != (job.asset_id, job.media_type, job.attempt):
+        if not row or row != (job.asset_id, job.media_type, job.attempt, job.job_type):
             raise StaleClaim("Job lease is expired or no longer owned")
 
     def complete(
         self, job: ClaimedJob, records: Sequence[VectorRecord], *, playback_key: str | None = None,
-        generated_description: GeneratedDescription | None = None
+        generated_description: GeneratedDescription | None = None,
+        metadata_vector: MetadataVector | None = None,
     ) -> None:
+        if job.job_type != "media":
+            raise ValueError("Media completion requires a media job")
         if not records:
             raise ValueError("Cannot mark an empty index READY")
         if job.media_type == "image" and (
@@ -151,7 +181,20 @@ class PostgresJobStore:
         if job.media_type == "video" and any(r.frame_timestamp_seconds is None for r in records):
             raise ValueError("Video jobs require timestamped vectors")
         with connection(self.settings) as conn:
+            # Asset first: catalog edits also lock the asset before enqueueing metadata work.
+            conn.execute("SELECT id FROM assets WHERE id=%s FOR UPDATE", (job.asset_id,))
             self._require_claim(conn, job)
+            if metadata_vector is not None:
+                if (metadata_vector.asset_id != job.asset_id
+                        or metadata_vector.model_version != records[0].model_version):
+                    raise ValueError("Metadata asset/model does not match visual vectors")
+                _, current_hash = metadata_text(
+                    conn, job.asset_id,
+                    generated_description.text if generated_description is not None else None,
+                )
+                if metadata_vector.metadata_hash != current_hash:
+                    raise MetadataChanged("Metadata changed during indexing")
+                save_metadata_in_transaction(conn, metadata_vector)
             replace_in_transaction(
                 conn, job.asset_id, records[0].model_version, records,
                 dimensions=self.settings.vector_dimensions,
@@ -160,11 +203,6 @@ class PostgresJobStore:
                 f"UPDATE {self.jobs_table} SET status='SUCCEEDED', claim_token=NULL, "
                 "lease_expires_at=NULL, last_error=NULL WHERE id=%s",
                 (job.job_id,),
-            )
-            conn.execute(
-                f"UPDATE {self.states_table} SET processing_status='READY' "
-                f"WHERE {self.state_key}=%s",
-                (job.asset_id,),
             )
             if generated_description is not None and self.settings.production_mode:
                 conn.execute(
@@ -177,6 +215,32 @@ class PostgresJobStore:
                     "UPDATE public.assets SET playback_key=%s WHERE id=%s",
                     (playback_key, job.asset_id),
                 )
+            conn.execute(
+                f"UPDATE {self.states_table} SET processing_status='READY' "
+                f"WHERE {self.state_key}=%s",
+                (job.asset_id,),
+            )
+
+    def complete_metadata(self, job: ClaimedJob, record: MetadataVector) -> None:
+        if not self.settings.production_mode or job.job_type != "metadata":
+            raise ValueError("Metadata completion requires a catalog metadata job")
+        if record.asset_id != job.asset_id:
+            raise ValueError("Metadata asset does not match job")
+        with connection(self.settings) as conn:
+            asset = conn.execute(
+                "SELECT processing_status FROM assets WHERE id=%s FOR UPDATE", (job.asset_id,)
+            ).fetchone()
+            self._require_claim(conn, job)
+            if asset and asset[0] == "READY":
+                _, current_hash = metadata_text(conn, job.asset_id)
+                if record.metadata_hash != current_hash:
+                    raise MetadataChanged("Metadata changed during refresh")
+                save_metadata_in_transaction(conn, record)
+            # Media reindexing can supersede a refresh; its own completion writes fresh text.
+            conn.execute(
+                f"UPDATE {self.jobs_table} SET status='SUCCEEDED', claim_token=NULL, "
+                "lease_expires_at=NULL, last_error=NULL WHERE id=%s", (job.job_id,),
+            )
 
     def fail(self, job: ClaimedJob, error: str, *, retryable: bool) -> None:
         # Persist error codes, never arbitrary media URLs, paths, or exception messages.
@@ -193,10 +257,12 @@ class PostgresJobStore:
                 "WHERE id=%s",
                 ("FAILED" if terminal else "PENDING", code, self._delay(job.attempt), job.job_id),
             )
-            conn.execute(
-                f"UPDATE {self.states_table} SET processing_status=%s WHERE {self.state_key}=%s",
-                ("FAILED" if terminal else "PROCESSING", job.asset_id),
-            )
+            if job.job_type == "media":
+                conn.execute(
+                    f"UPDATE {self.states_table} SET processing_status=%s "
+                    f"WHERE {self.state_key}=%s",
+                    ("FAILED" if terminal else "PROCESSING", job.asset_id),
+                )
 
     def status(self, job_id: UUID) -> dict:
         with connection(self.settings) as conn:

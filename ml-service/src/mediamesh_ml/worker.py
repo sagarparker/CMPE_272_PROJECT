@@ -60,6 +60,13 @@ class Worker:
         correlation = request_id.set("job-" + str(job.job_id))
         try:
             with self.maintain_lease(job) as lost:
+                if job.job_type == "metadata":
+                    record = self.indexer.prepare_metadata(job.asset_id)
+                    if lost.is_set():
+                        raise StaleClaim("Lease renewal lost")
+                    self.store.complete_metadata(job, record)
+                    logger.info("Completed metadata job %s", job.job_id)
+                    return True
                 playback_key = None
                 if job.media_type == "image":
                     records = self.indexer.prepare_image(job.asset_id, job.media_reference)
@@ -70,9 +77,14 @@ class Worker:
                 description = self.indexer.prepare_description(
                     job.media_reference, job.media_type
                 )
+                extra = {"generated_description": description} if description is not None else {}
+                if (self.settings.production_mode
+                        and self.settings.embedding_model == "embeddinggemma2"):
+                    extra["metadata_vector"] = self.indexer.prepare_metadata(
+                        job.asset_id, description
+                    )
                 if lost.is_set():
                     raise StaleClaim("Lease renewal lost")
-                extra = {"generated_description": description} if description is not None else {}
                 self.store.complete(job, records, playback_key=playback_key, **extra)
             logger.info("Completed job %s on attempt %s", job.job_id, job.attempt)
         except StaleClaim:
