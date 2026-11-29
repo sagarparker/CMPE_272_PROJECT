@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from "react";
 import { api, post } from "./api";
 
-function mediaSource(url, asset) {
+// The tile thumbnail shows the matching frame; the preview player always starts at 0.
+function thumbnailSource(url, asset) {
   return asset.mediaType === "video" ? `${url}#t=${asset.frameTimestampSeconds ?? 0.1}` : url;
 }
 
@@ -33,7 +34,7 @@ export function ResultCard({ asset, onPreview, onDownload, onRelated }) {
       <div className="thumbnail-wrap">
         <button className="thumbnail" onClick={onPreview} aria-label={`Preview ${asset.title}`}>
           {url && !error ? asset.mediaType === "video" ? (
-            <video src={mediaSource(url, asset)} muted playsInline preload="metadata" aria-hidden="true"
+            <video src={thumbnailSource(url, asset)} muted playsInline preload="metadata" aria-hidden="true"
               onError={() => setError("Video preview unavailable.")} />
           ) : (
             <img src={url} alt={asset.title} decoding="async"
@@ -74,6 +75,7 @@ export function ResultCard({ asset, onPreview, onDownload, onRelated }) {
 
 export function MediaPreview({ asset, index, total, onClose, onPrevious, onNext, onDownload }) {
   const dialog = useRef(null);
+  const player = useRef(null);
   const previousFocus = useRef(document.activeElement);
   const [details, setDetails] = useState(null);
   const [url, setUrl] = useState(null);
@@ -111,7 +113,7 @@ export function MediaPreview({ asset, index, total, onClose, onPrevious, onNext,
           : !url ? <p role="status">Loading preview…</p>
           : asset.mediaType === "image" ? <img src={url} alt={details?.title || asset.title}
               onError={() => setError("This preview could not load. Retry to renew access.")} />
-            : <video key={url} controls autoPlay src={mediaSource(url, asset)}
+            : <video key={url} ref={player} controls autoPlay src={url}
                 onError={() => setError("This clip could not load. Retry to renew access.")} />}
           <div className="lightbox-navigation">
             <button className="secondary" disabled={index === 0} onClick={onPrevious} aria-label="Previous asset">← Previous</button>
@@ -128,6 +130,16 @@ export function MediaPreview({ asset, index, total, onClose, onPrevious, onNext,
               ? "An AI-generated description is not available for this asset yet."
               : "Loading description…")}</p>
           </section>
+          {asset.mediaType === "video" && asset.frameTimestampSeconds != null && (
+            <p className="matching-moment">
+              Matching moment: {asset.frameTimestampSeconds.toFixed(1)}s{" "}
+              <button type="button" className="secondary" onClick={() => {
+                if (!player.current) return;
+                player.current.currentTime = asset.frameTimestampSeconds;
+                player.current.play().catch(() => {});
+              }}>Jump to moment</button>
+            </p>
+          )}
           <dl>
             {[["Species", details?.species], ["Location", details?.location], ["Captured", details?.capturedAt],
               ["Contributor", details?.contributor]].filter(([, value]) => value).map(([label, value]) => (

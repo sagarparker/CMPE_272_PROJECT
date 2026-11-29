@@ -817,3 +817,6 @@ footer { color: var(--muted); font-size: 10px; border-top: 1px solid var(--line)
   .identity-name { font-size: 12px; }
   .identity-email { font-size: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 }
+
+.matching-moment { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 13px; color: #4a5a4c; }
+.matching-moment button { font-size: 12px; padding: 6px 10px; }
