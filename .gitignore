@@ -16,3 +16,7 @@
 
 /frontend/public/fonts/
 /infra/deploy/azure.local.json
+
+# Generated presentation previews and temporary authoring files
+/tmp/
+/docs/presentation/scripts/__pycache__/
