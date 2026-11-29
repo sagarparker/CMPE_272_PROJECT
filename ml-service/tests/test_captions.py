@@ -36,7 +36,7 @@ def test_caption_request_is_bounded_and_contains_only_visual_inputs(tmp_path):
 
     def respond(config, prompt, *, images, max_tokens, timeout):
         assert config is settings
-        assert max_tokens == 300 and timeout == 180
+        assert max_tokens == 300 and timeout == 45
         assert "photograph" in prompt and "Never guess" in prompt
         with Image.open(io.BytesIO(base64.b64decode(images[0]))) as sent:
             assert max(sent.size) == 768
