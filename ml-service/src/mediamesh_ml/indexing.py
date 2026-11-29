@@ -37,6 +37,12 @@ class IndexingService:
     def model_version(self) -> str:
         return embedding_version(self.engine.identity)
 
+    def prepare_metadata(self, asset_id, description=None):
+        return self.repository.prepare_metadata_vector(
+            asset_id, self.model_version, self.engine.encode_document,
+            description.text if description is not None else None,
+        )
+
     def prepare_image(self, asset_id: UUID, reference: str) -> list[VectorRecord]:
         with self.source.materialize(reference) as path:
             embeddings = self.engine.encode_images([path])

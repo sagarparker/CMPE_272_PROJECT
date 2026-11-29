@@ -221,8 +221,10 @@ sequenceDiagram
     Embed-->>Worker: Visual vectors (one per image/frame)
     Worker->>Router: Generate a description from bounded image(s)
     Router-->>Worker: Saved visual description
+    Worker->>Embed: Encode title + metadata + generated description
+    Embed-->>Worker: Metadata text vector
     Worker->>BLOB: Videos: write browser-safe H.264 playback copy
-    Worker->>DB: Atomically store vectors + caption + model, set READY
+    Worker->>DB: Atomically store visual/text vectors + caption + model, set READY
 ```
 
 ### 4. Researcher searches by natural language
@@ -241,8 +243,8 @@ sequenceDiagram
     API->>API: Require RESEARCHER
     API->>DB: Find eligible READY asset IDs
     API->>ML: Query, result limit, eligible IDs
-    ML->>Embed: Encode query and missing/changed metadata text
-    ML->>DB: Refresh outdated metadata vectors and compare visual/text vectors
+    ML->>Embed: Encode query only
+    ML->>DB: Compare query with stored visual/text vectors
     DB-->>ML: Top assets ranked by 0.8 * visual + 0.2 * metadata cosine
     ML->>Router: Verify query against saved captions above the score cutoff
     Router-->>ML: Supported candidate indexes (cached per query/caption)
@@ -252,6 +254,14 @@ sequenceDiagram
 ```
 
 ### What the 80/20 score means
+
+The indexing worker creates the combined metadata text vector after captioning,
+before committing the new asset as READY. Catalog text edits queue a leased
+text-only refresh job. Search never generates embeddings for the candidate
+assets; it embeds the query and compares stored representations. Migration V408
+queues missing or stale text vectors for existing Gemma media. See the
+[background metadata workflow](docs/architecture/README.md#background-metadata-refresh)
+for rollout and explicit backfill commands.
 
 There are **two comparisons with the same query vector**. The first compares the
 query with image pixels (or the best sampled video frame); the second compares

@@ -37,10 +37,6 @@ class SearchService:
             raise SearchUnavailable("Search dependencies are unavailable")
         with self._inference_lock:
             vector = self.engine.encode_text(query)
-            if self.hybrid_text:
-                self.repository.refresh_metadata_vectors(
-                    embedding_version(self.engine.identity), self.engine.encode_document, asset_ids
-                )
         if self.hybrid_text:
             matches = self.repository.search_hybrid(
                 vector, embedding_version(self.engine.identity), query, limit, asset_ids

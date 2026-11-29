@@ -41,6 +41,14 @@ class VectorRecord:
 
 
 @dataclass(frozen=True)
+class MetadataVector:
+    asset_id: UUID
+    model_version: str
+    metadata_hash: str
+    embedding: Embedding
+
+
+@dataclass(frozen=True)
 class Match:
     asset_id: UUID
     score: float
@@ -55,6 +63,7 @@ class ClaimedJob:
     media_type: Literal["image", "video"]
     claim_token: str
     attempt: int
+    job_type: Literal["media", "metadata"] = "media"
 
 
 class EmbeddingEngine(Protocol):
@@ -99,9 +108,12 @@ class JobStore(Protocol):
 
     def complete(
         self, job: ClaimedJob, records: Sequence[VectorRecord], *, playback_key: str | None = None,
-        generated_description: GeneratedDescription | None = None
+        generated_description: GeneratedDescription | None = None,
+        metadata_vector: MetadataVector | None = None,
     ) -> None:
         """Fence stale claims; commit vectors and job/asset success atomically."""
         ...
+
+    def complete_metadata(self, job: ClaimedJob, record: MetadataVector) -> None: ...
 
     def fail(self, job: ClaimedJob, error: str, *, retryable: bool) -> None: ...

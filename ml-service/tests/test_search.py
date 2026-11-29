@@ -54,9 +54,13 @@ def test_database_outage_is_not_empty_success():
 
 
 def test_catalog_search_passes_query_and_scope_to_hybrid_ranking():
+    class QueryOnlyEngine(Engine):
+        def encode_document(self, text):
+            pytest.fail("Search must never generate metadata embeddings")
+
     class HybridRepository(Repository):
         def refresh_metadata_vectors(self, version, encode_document, asset_ids):
-            assert asset_ids == [UUID(int=1)]
+            pytest.fail("Search must not scan/refresh catalog text embeddings")
 
         def search_hybrid(self, vector, version, query, limit, asset_ids):
             assert version == "test-model@revision:rgb-l2-v1"
@@ -64,6 +68,6 @@ def test_catalog_search_passes_query_and_scope_to_hybrid_ranking():
             assert asset_ids == [UUID(int=1)]
             return [Match(UUID(int=1), 0.73, None)]
 
-    service = SearchService(Engine(), HybridRepository(), hybrid_text=True)
+    service = SearchService(QueryOnlyEngine(), HybridRepository(), hybrid_text=True)
     service.initialize()
     assert service.search("zebras near trees", 5, [UUID(int=1)])[0].score == 0.73

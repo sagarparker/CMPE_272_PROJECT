@@ -16,9 +16,9 @@ older cloud manifest and explicitly identifies the search parity gap.
 | Spring Boot | JWT signature/issuer/audience/expiry validation, current DB roles, catalog, jobs, signed media access |
 | Blob Storage / Azurite | Private original files and derived browser-compatible video playback copies |
 | PostgreSQL + pgvector | Assets, users, roles, sessions, jobs, captions, image/frame vectors and cached text vectors |
-| ML worker | Lease one queued job, read media, sample video frames, call embedding/caption models, commit READY |
+| ML worker | Lease jobs, index media and metadata text before READY, process text-only refreshes |
 | Shared EmbeddingGemma 2 | Create 768-dimensional image, frame, query and document embeddings locally |
-| ML API | Refresh text vectors, retrieve and rank eligible assets, verify shortlisted captions |
+| ML API | Embed the query, rank stored visual/text vectors, verify shortlisted captions |
 | OpenRouter Gemma 4 | Generate captions from pixels on upload; check saved text captions during search |
 | Prometheus | Scrape backend metrics; it is not part of ranking or model inference |
 
@@ -35,10 +35,12 @@ older cloud manifest and explicitly identifies the search parity gap.
    creates one visual embedding; for a video FFmpeg samples bounded frames and
    each frame receives a vector plus its timestamp. A playback copy is optional;
    failure to create it can fall back to the original for preview.
-5. The worker sends a bounded JPEG, or up to three sampled frames, to OpenRouter
+5. The worker sends a bounded JPEG, or up to five ordered sampled frames, to OpenRouter
    for a factual description. Authored metadata is kept separately.
-6. The current lease owner atomically saves the visual vectors, generated caption,
-   caption model and `READY` status. Transient failures retry; exhausted or invalid
+6. The worker embeds the combined title, authored description, species, location
+   and accepted generated caption. The current lease owner atomically saves the
+   visual vectors, metadata text vector, generated caption, caption model and
+   `READY` status. Transient failures retry; exhausted or invalid
    jobs become `FAILED`. Browser login expiry does not stop an already queued job.
 
 Indexing means creating these searchable representations, not merely uploading
@@ -51,16 +53,18 @@ The backend checks RESEARCHER and applies media-type, species, location and date
 filters to READY assets. It sends the query and eligible IDs to the private ML
 API; the browser cannot call that service directly.
 
-EmbeddingGemma 2 encodes the query. The ML API also checks each eligible asset's
-metadata-text fingerprint. Missing/outdated text embeddings are refreshed from:
+EmbeddingGemma 2 encodes the query. The ML API does not encode catalog text on
+the search request. It ranks using the vectors prepared by the worker from:
 
 ```text
 title + authored description + species + location + generated visual description
 ```
 
-The fingerprint is a change detector, not a semantic score. Unchanged text reuses
-its cached vector. An edit updates the text vector on search without reprocessing
-image pixels; the seed also prepares this cache explicitly.
+The fingerprint is a change detector, not a semantic score. A metadata edit
+queues a background text-only job without reprocessing pixels or regenerating
+captions. The SQL join excludes any outdated text vector while that job waits;
+its text contribution is zero until a current vector is available. READY media
+remains available for visual retrieval during refresh or backfill.
 
 For each asset, pgvector computes:
 
@@ -130,8 +134,57 @@ and queue normal indexing jobs; reruns resume and skip existing images. Existing
 captions are retained across model changes.
 
 Postgres, blob files and model weights persist in Docker volumes across normal
-restarts. No caption or
-embedding is regenerated on each normal search unless its cached text is stale.
+restarts. Search only embeds the query; it never regenerates stored media or
+metadata vectors.
+
+## Background metadata refresh
+
+The integrated EmbeddingGemma 2 worker generates text vectors after obtaining
+the caption and before committing a new upload as READY. Inference runs outside
+database transactions. Completion locks the asset and rechecks the source-text
+fingerprint and job lease. A concurrent edit prevents stale vectors from being
+committed and retries the job using the latest text.
+
+Migration `V408__background_metadata_embeddings.sql` adds `job_type` to the
+existing durable `index_jobs` queue. Media indexing and text-only refreshes have
+separate active-job uniqueness, and both use lease renewal, bounded retries and
+stale-claim fencing. A database trigger queues text-only work for READY Gemma
+assets when title, description, species, location or generated caption changes.
+This covers API edits and caption backfills without adding an embedding call to
+the editing HTTP request. Refresh failures leave the original asset READY and
+never replace its visual vectors. The existing fingerprint check prevents stale
+text from contributing to ranking while a refresh is pending or failed.
+
+The migration also queues existing READY Gemma assets with missing/stale text
+vectors. To explicitly enqueue another scoped or resumable backfill:
+
+```bash
+docker compose exec ml-worker python -m mediamesh_ml.metadata
+# Optional: repeat --asset-id to restrict the backfill.
+docker compose exec ml-worker python -m mediamesh_ml.metadata --asset-id ASSET_UUID
+```
+
+These commands enqueue only; the worker performs inference. They do not download
+media, regenerate visual vectors or call the caption provider. Repeated commands
+deduplicate active jobs and skip current text vectors. After a terminal failure,
+fix the dependency and rerun the command to request a new attempt.
+
+For an existing deployment, drain/stop the old `ml-worker` before applying V408,
+then recreate the worker and ML API from this release. Old worker versions do
+not understand text-only jobs. Apply the Flyway migration through the backend
+before starting the new worker. For the local integrated stack:
+
+```bash
+docker compose stop ml-worker
+docker compose up -d --build --wait backend
+docker compose up -d --build ml-api ml-worker
+```
+
+For Azure use `sudo ./infra/deploy/compose.sh stop ml-worker` before deploying
+this release, then allow the normal deployment to recreate all services. Backfill
+runtime depends on catalog size and model throughput. The shared encoder can
+still experience contention between indexing and queries; moving document
+generation out of HTTP search does not itself guarantee the two-second SLO.
 
 ## Runtime profiles and deployment parity
 

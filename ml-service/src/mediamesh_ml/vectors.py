@@ -5,10 +5,34 @@ from collections.abc import Sequence
 from uuid import UUID
 
 from mediamesh_ml.config import Settings
-from mediamesh_ml.contracts import Embedding, Match, VectorRecord
+from mediamesh_ml.contracts import Embedding, Match, MetadataVector, VectorRecord
 from mediamesh_ml.database import connection
 
 DIMENSIONS = 512  # Default CLIP dimensions.
+
+
+def metadata_text(conn, asset_id, generated_description=None):
+    """Use the same PostgreSQL text/fingerprint as retrieval, including a pending caption."""
+    row = conn.execute(
+        "SELECT text, md5(text) FROM (SELECT concat_ws(' ', title, description, species, "
+        "location, coalesce(%s::text, generated_description)) AS text "
+        "FROM assets WHERE id=%s) document",
+        (generated_description, asset_id),
+    ).fetchone()
+    if row is None:
+        raise ValueError("Asset does not exist")
+    return row
+
+
+def save_metadata_in_transaction(conn, record: MetadataVector):
+    validate_model_version(record.model_version)
+    vector = vector_literal(record.embedding, 768)
+    conn.execute(
+        "INSERT INTO asset_metadata_vectors(asset_id, model_version, metadata_hash, embedding) "
+        "VALUES (%s,%s,%s,%s::vector) ON CONFLICT (asset_id, model_version) DO UPDATE SET "
+        "metadata_hash=EXCLUDED.metadata_hash, embedding=EXCLUDED.embedding",
+        (record.asset_id, record.model_version, record.metadata_hash, vector),
+    )
 
 
 def vector_literal(embedding: Embedding, dimensions: int = DIMENSIONS) -> str:
@@ -137,6 +161,14 @@ class PgVectorRepository:
                 "SELECT id,generated_description FROM assets WHERE id=ANY(%s::uuid[]) "
                 "AND processing_status='READY'", (asset_ids,),
             ).fetchall())
+
+    def prepare_metadata_vector(
+        self, asset_id, model_version, encode_document, generated_description=None
+    ):
+        with connection(self.settings) as conn:
+            text, fingerprint = metadata_text(conn, asset_id, generated_description)
+        # Inference runs outside the database transaction. Completion rechecks the hash.
+        return MetadataVector(asset_id, model_version, fingerprint, encode_document(text))
 
     def refresh_metadata_vectors(self, model_version, encode_document, asset_ids=None):
         """Cache document embeddings by metadata fingerprint; never reuse stale text."""
