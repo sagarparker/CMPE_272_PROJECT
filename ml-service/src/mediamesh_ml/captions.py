@@ -105,6 +105,10 @@ def validate_description(text, kind="photo"):
     return problems
 
 
+class GroundingError(RuntimeError):
+    """The model answered, but twice without a description that passes the checks."""
+
+
 class VisualDescriber:
     def __init__(self, settings):
         self.settings = settings
@@ -129,20 +133,19 @@ class VisualDescriber:
         text = self._generate(prompt, images)
         problems = validate_description(text, kind)
         if problems:
-            # One corrective retry, then fail so the job is retried later.
+            # One corrective retry; then the caller indexes the asset without a description.
             retry = (prompt + "\nYour previous answer was rejected because it "
                      + "; ".join(problems) + ". Rewrite it so that it follows every rule.")
             text = self._generate(retry, images)
             problems = validate_description(text, kind)
             if problems:
-                raise RuntimeError("Caption failed grounding checks: " + "; ".join(problems))
+                raise GroundingError("Caption failed grounding checks: " + "; ".join(problems))
         return GeneratedDescription(text, self.settings.caption_model)
 
     def _generate(self, prompt, images):
         text = complete(self.settings, prompt, images=images, max_tokens=300,
                         timeout=self.settings.caption_timeout_seconds).strip()
-        if not text or len(text) > 2000:
-            raise RuntimeError("Caption model returned an incomplete or invalid description")
+        # Empty or overlong answers are rejected by validate_description and retried.
         return text
 
 

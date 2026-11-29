@@ -51,7 +51,7 @@ def test_caption_request_is_bounded_and_contains_only_visual_inputs(tmp_path):
 @pytest.mark.parametrize("text", ["  ", "x" * 2001])
 def test_invalid_caption_output_is_not_saved(tmp_path, text):
     with patch("mediamesh_ml.captions.complete", return_value=text):
-        with pytest.raises(RuntimeError, match="invalid description"):
+        with pytest.raises(RuntimeError, match="grounding checks"):
             VisualDescriber(Settings()).describe([photo(tmp_path, size=(16, 16))])
 
 
@@ -145,3 +145,35 @@ def test_video_description_uses_stills_spread_across_the_whole_clip(tmp_path):
     # First and last sampled frames are always included, in order.
     assert sent["timestamps"] == [0.0, 2.5, 5.0, 6.25, 8.75]
     assert [p.name for p in sent["paths"]] == ["0.jpg", "2.jpg", "4.jpg", "5.jpg", "7.jpg"]
+
+
+def test_ungrounded_description_falls_back_to_indexing_without_one(tmp_path):
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+
+    from mediamesh_ml.captions import GroundingError
+    from mediamesh_ml.indexing import IndexingService
+
+    class Describer:
+        def describe(self, paths, *, timestamps=None):
+            raise GroundingError("Caption failed grounding checks: speculates")
+
+    source = SimpleNamespace(materialize=lambda reference: nullcontext(tmp_path / "p.jpg"))
+    service = IndexingService(None, source, None, None, describer=Describer())
+    assert service.prepare_description("assets/o/a/source/p.jpg", "image") is None
+
+
+def test_caption_service_errors_still_fail_the_job(tmp_path):
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+
+    from mediamesh_ml.indexing import IndexingService
+
+    class Describer:
+        def describe(self, paths, *, timestamps=None):
+            raise OSError("Caption service temporarily unavailable")
+
+    source = SimpleNamespace(materialize=lambda reference: nullcontext(tmp_path / "p.jpg"))
+    service = IndexingService(None, source, None, None, describer=Describer())
+    with pytest.raises(OSError):
+        service.prepare_description("assets/o/a/source/p.jpg", "image")

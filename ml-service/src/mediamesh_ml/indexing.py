@@ -3,6 +3,7 @@
 import logging
 from uuid import UUID
 
+from mediamesh_ml.captions import GroundingError
 from mediamesh_ml.contracts import (
     EmbeddingEngine,
     MediaSource,
@@ -44,8 +45,22 @@ class IndexingService:
         return [VectorRecord(asset_id, embeddings[0], self.model_version)]
 
     def prepare_description(self, reference: str, media_type: str):
+        """Return a grounded description, or None to index without one.
+
+        If the model twice fails the grounding checks, the asset is still indexed and
+        searchable by its image vectors, title and metadata; the caption backfill can
+        describe it later. Service errors (outage, timeout, budget) still raise, so the
+        job is retried rather than silently losing its description.
+        """
         if self.describer is None:
             return None
+        try:
+            return self._describe(reference, media_type)
+        except GroundingError as error:
+            logger.warning("Indexing %s without a description: %s", reference, error)
+            return None
+
+    def _describe(self, reference: str, media_type: str):
         with self.source.materialize(reference) as path:
             if media_type == "image":
                 return self.describer.describe([path])
