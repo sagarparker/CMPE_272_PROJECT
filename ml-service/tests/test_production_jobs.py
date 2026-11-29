@@ -142,7 +142,12 @@ def test_model_vectors_coexist_and_are_ranked_separately(
     assert job.asset_id == first
     version = embedding_version(identity)
     vector = (1.0,) + (0.0,) * (identity.dimensions - 1)
-    jobs.complete(job, [VectorRecord(first, vector, version, 3.0)])
+    extra = {}
+    if embedding_model == "embeddinggemma2":
+        extra["metadata_vector"] = PgVectorRepository(trial).prepare_metadata_vector(
+            first, version, lambda _: vector
+        )
+    jobs.complete(job, [VectorRecord(first, vector, version, 3.0)], **extra)
     second, _ = enqueue(settings)
     clip.replace(second, "test-model", [VectorRecord(second, VECTOR, "test-model")])
 
