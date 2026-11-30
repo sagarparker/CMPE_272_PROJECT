@@ -34,6 +34,26 @@ upstream rate limits and wait before retrying after HTTP 429. Evaluation loads
 the pinned model explicitly. Set `ML_MODEL_OFFLINE=true` after the cache is
 populated to verify offline operation. Model inference uses no hosted API.
 
+## Integrated nature showcase
+
+The separate `demo-manifest.json` contains the 500-image nature showcase and two
+legacy videos. The administrator's Seed tab loads image subsets of 20, 50, 100 or
+500 into the integrated catalog; it does not run the 25-image baseline evaluation.
+See the [seed guide](../../infra/demo/README.md) and
+[demo credits](DEMO_ATTRIBUTION.md).
+
+The baseline commands above use the standalone model configuration, normally
+CLIP. Their recorded results do not measure the current integrated Gemma 80/20
+ranking plus OpenRouter caption filter. Integrated media and metadata embeddings
+are prepared by background jobs; hosted caption calls require OpenRouter credit.
+Repeated grounding failures leave descriptions absent, which can reduce recall
+when caption verification is enabled. Benchmark each configured retrieval path
+separately before making quality or latency claims.
+
+The standalone downloader's checksum failures remain strict. The backend Seed tab
+logs mismatches and accepts regional JPEG variants; its behavior is documented
+in the seed guide.
+
 ## Real video samples
 
 The separate `video-manifest.json` lists two Yellowstone clips from NPS: bison

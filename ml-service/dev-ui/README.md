@@ -45,11 +45,15 @@ The API/worker retain read-only media mounts; the development gateway can write
 uploads and retry fixtures. Video previews use the browser's native codecs,
 while indexing uses FFmpeg independently.
 
-This console intentionally bypasses the future Spring Boot frontend flow for
-local testing. It has no employee authentication or S3 access; keep the optional
+This console bypasses the integrated React/Spring Boot flow for
+local testing. It has no employee authentication or Azure Blob access; keep the optional
 service bound to localhost. `/dev/*` routes belong only to this separate test
 app. It refuses production-style asset schemas. No production metadata migration
-is added. Similar media remains future step 8.
+is added. The ML API implements `/internal/similar`; the integrated portal offers
+related media through Spring Boot. This standalone console keeps its local CLIP
+baseline and fixture queue; background metadata refresh jobs and OpenRouter
+caption verification described in the [ML guide](../README.md) use the integrated
+Gemma profile.
 
 Stop only the UI with:
 

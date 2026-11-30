@@ -4,8 +4,9 @@ This guide describes the current integrated application in `compose.yaml`.
 The current Mermaid diagrams are embedded in the [root README](../../README.md#system-architecture).
 The existing SVG/PNG are historical deployment illustrations; use the README as
 the current source of truth. The separate
-[Azure deployment reference](azure-deployment-architecture.html) describes the
-older cloud manifest and explicitly identifies the search parity gap.
+[Azure deployment illustration](azure-deployment-architecture.html) is historical;
+use the [deployment runbook](../../infra/deploy/README.md#search-parity-with-the-integrated-stack)
+for current Gemma search parity and migration steps.
 
 ## Responsibilities
 
@@ -36,7 +37,10 @@ older cloud manifest and explicitly identifies the search parity gap.
    each frame receives a vector plus its timestamp. A playback copy is optional;
    failure to create it can fall back to the original for preview.
 5. The worker sends a bounded JPEG, or up to five ordered sampled frames, to OpenRouter
-   for a factual description. Authored metadata is kept separately.
+   for a factual description of the photo or whole clip. Grounding checks allow
+   one corrective retry; two invalid answers leave the description unset while
+   indexing continues. Provider errors use job retries, with a default 45-second
+   caption request timeout. Authored metadata is kept separately.
 6. The worker embeds the combined title, authored description, species, location
    and accepted generated caption. The current lease owner atomically saves the
    visual vectors, metadata text vector, generated caption, caption model and
@@ -112,7 +116,10 @@ for the backend ML request and 45 seconds for the browser search request.
 
 The backend rechecks access before issuing a short-lived read SAS. The browser
 fetches media directly from Blob Storage. Video results carry an approximate
-best-frame timestamp. Signed URLs expire independently of later role changes.
+best-frame timestamp. The portal plays the clip from the beginning and provides
+an explicit **Jump to moment** button. Preview uses the derived playback copy
+when available; downloads use the original. Signed URLs expire independently of
+later role changes.
 
 Keycloak authenticates people; Spring Boot authorizes actions using current DB
 roles. Tokens stay in browser memory. The frontend inactivity timer is separate
@@ -127,8 +134,8 @@ and caption/query text for verification; embeddings are not sent to OpenRouter.
 
 ## Startup, seed and persistence
 
-`./infra/manage.sh start` starts services and initializes schema/login fixtures;
-it does not upload the demo media. The administrator's **Seed** tab asks the
+`./infra/manage.sh start` starts services and initializes schema and the
+identity-provider realm; it does not upload the demo media. The administrator's **Seed** tab asks the
 backend to download the pinned demo images, write them to the configured storage
 and queue normal indexing jobs; reruns resume and skip existing images. Existing
 captions are retained across model changes.

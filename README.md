@@ -39,6 +39,10 @@ to learn how the checkpoints fit together, and [the API contract](docs/contracts
 for routes and JSON examples. The historical team assignments below describe
 workstream scope; Mathew now owns all workstreams.
 
+Presentation sources and the timed live-demo speaker script are under
+[docs/presentation](docs/presentation/); the generated
+[speaker script PDF](output/pdf/MediaMesh_Presentation_Script.pdf) is also tracked.
+
 The [course slide checklist](docs/COURSE_CHECKLIST.md) maps each security and
 reliability requirement to implementation, tests, presentation evidence, and
 account-owner steps that still need verification.
@@ -117,13 +121,13 @@ flowchart TB
     Web -->|JWT-protected API| API["Spring Boot: RBAC, catalog, jobs, SAS"]
     Web -->|OIDC code + PKCE| SSO["Keycloak"]
     API --> PG[("PostgreSQL + pgvector")]
-    API --> Search["ML API: query + metadata embeddings, retrieval"]
-    Worker["ML worker: images, sampled frames, captions"] -->|Claim jobs / save vectors + READY| PG
+    API --> Search["ML API: query embedding, retrieval"]
+    Worker["ML worker: visual/text vectors, captions, metadata refresh"] -->|Claim jobs / save vectors + READY| PG
     Worker -->|Read originals / write playback copy| Blob[("Azure Blob; Azurite locally")]
     Browser -->|Direct upload / preview with short-lived SAS| Blob
     API -->|Issue SAS / verify object| Blob
-    Search -->|Query + document text| Gemma["Shared EmbeddingGemma 2 service: 768-dimensional vectors"]
-    Worker -->|Image / frame pixels| Gemma
+    Search -->|Query text| Gemma["Shared EmbeddingGemma 2 service: 768-dimensional vectors"]
+    Worker -->|Image / frame pixels + metadata text| Gemma
     Search -->|80% visual + 20% metadata cosine score| PG
     Worker -->|Bounded images / sampled frames| Router["OpenRouter: Gemma 4 captions"]
     Search -->|Query + saved captions; batch accept/reject| Router
@@ -220,7 +224,7 @@ sequenceDiagram
     Worker->>Embed: Image pixels / sampled video frames
     Embed-->>Worker: Visual vectors (one per image/frame)
     Worker->>Router: Generate a description from bounded image(s)
-    Router-->>Worker: Saved visual description
+    Router-->>Worker: Accepted description, or none after two grounding failures
     Worker->>Embed: Encode title + metadata + generated description
     Embed-->>Worker: Metadata text vector
     Worker->>BLOB: Videos: write browser-safe H.264 playback copy
@@ -299,11 +303,17 @@ scores. A missing detail in a caption can hide a valid match. Broad Explore
 phrases use alternatives such as “ocean scenes, waves, or coastlines”; precise
 queries still require the requested subject, action, color and setting.
 
-Metadata vectors are cached with a fingerprint of their source text. Before
-search, the ML API generates missing vectors and refreshes those whose text has
-changed. Editing a title therefore refreshes its text vector without re-embedding
-the image. New visual vectors are generated during upload processing; search
-reuses them. The first search after metadata changes can do additional work.
+Metadata vectors carry a fingerprint of their source text. Edits queue background
+text-only jobs without re-embedding the image or regenerating its caption. Search
+embeds only the query and ignores stale metadata vectors; missing/currently stale
+text contributes zero until the worker refreshes it. The asset remains READY and
+its visual vectors remain eligible for retrieval during that refresh.
+
+Captions use one bounded image or up to five ordered video frames. Grounding
+checks allow one corrective retry; if both answers fail, indexing continues
+without a generated description. Provider failures still use normal job retries.
+The default caption request timeout is 45 seconds. Caption-based verification
+can exclude assets whose descriptions are missing or omit required details.
 
 ### 5. Authorized preview/download
 

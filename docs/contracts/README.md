@@ -10,7 +10,8 @@ expired sessions receive 401; missing permissions 403; missing resources 404;
 invalid input 400; invalid lifecycle transitions 409; unavailable search 503.
 Search dependency failures use `ML_SEARCH_UNAVAILABLE`; concurrency rejection
 uses `ML_SEARCH_BUSY`, both HTTP 503. See the observability documents for the
-99% SLO and the 1.5-second default downstream deadline.
+99% SLO. Integrated and deployment Compose configure a 40-second ML deadline
+and 30-second verification timeout; the Spring configuration fallback is 1.5 seconds.
 
 ## Identity and admin
 
@@ -69,7 +70,11 @@ Asset metadata shape:
 
 PUT metadata accepts `title`, `description`, `species`, `location`,
 `capturedAt`, `contributor`, `usageNote`; title is required. FAILED assets
-return 409 on completion; processing retries are owned by the worker.
+return 409 on completion; processing retries are owned by the worker. On READY
+Gemma assets, edits to title, description, species or location queue leased
+text-only metadata refresh jobs. The asset remains READY; missing/stale text
+vectors contribute zero until refreshed. Date, contributor and usage-note edits
+do not change the embedded text.
 Presigned GETs remain usable until expiry even if a role is revoked.
 
 ## Search
@@ -82,8 +87,9 @@ POST `/api/search` requires RESEARCHER:
 
 Filters are optional. Location/species are case-insensitive substring matches;
 `capturedAfter` is an inclusive date boundary. Limit defaults to 10, maximum
-100. The query must also fit the selected embedding model's token budget
-(77 for CLIP and 64 for the SigLIP 2 trial, including special tokens).
+100. The query must also fit the selected embedding model's input limits.
+The integrated stack uses EmbeddingGemma 2; standalone CLIP allows 77 tokens
+and the SigLIP 2 trial allows 64, including special tokens.
 
 ```json
 {"results":[{"assetId":"uuid","title":"Elephants at sunset","mediaType":"video","score":0.83,"frameTimestampSeconds":72.0,"species":"African elephant","location":"Botswana","processingStatus":"READY"}]}
@@ -95,9 +101,12 @@ integrated Gemma stack, text search ranks all eligible indexed assets using
 the requested result limit. Gemma embeds the query with its SearchQuery prompt
 and catalog text (title, description, species, location, generated visual description)
 with its Document prompt.
-Metadata vectors are cached by model version and a fingerprint of current text;
-stale text vectors are excluded and refreshed on search. Empty metadata contributes
-zero. For video, the image component uses the best matching sampled frame.
+The worker generates metadata vectors before new uploads become READY. V408
+queues text-only refreshes for relevant edits and missing/stale existing Gemma
+vectors. Metadata vectors are matched by model version and the current text
+fingerprint; missing/stale text contributes zero until background refresh completes.
+Search embeds only the query. For video, the image component uses the best matching
+sampled frame.
 
 The integrated API uses OpenRouter to check up to 20 shortlisted candidates against
 their generated visual descriptions, rejecting unsupported query requirements.
@@ -130,7 +139,12 @@ Flyway creates `users`, `user_roles`, `audit_events`, `api_sessions` (V100),
 `assets` and `index_jobs` (V200/V201), and `asset_vectors` (V300). Production
 jobs use `media_reference=assets.s3_key`. Workers claim with `SKIP LOCKED`,
 renew a token-bound lease, retry with bounded backoff, and atomically commit
-vectors/SUCCEEDED/READY. Stale claims cannot finalize. The standalone `ml_dev`
+visual/text vectors, caption and SUCCEEDED/READY. V408 adds media/metadata job
+types, edit-triggered refreshes and an initial metadata backfill. Metadata-only
+completion preserves READY and visual vectors and rechecks the source fingerprint.
+Stale claims cannot finalize. Stop old workers before V408; see the
+[rollout guide](../architecture/README.md#background-metadata-refresh).
+The standalone `ml_dev`
 schema remains isolated and is never used by the integrated backend.
 
 ### Provider-specific upload headers
@@ -148,10 +162,21 @@ on a populated database without migrating its objects.
 
 ### Generated visual descriptions
 
-The local upload worker generates a separate visual description during processing.
+The integrated upload worker generates a separate visual description during processing.
 `GET /api/assets/{id}` includes nullable `generatedDescription` under the same
 owner/researcher authorization as other metadata. Editable `description` remains
 user-supplied; generated text is not accepted from metadata-edit requests.
 Captions and vectors are committed with READY only by the current lease owner.
 The text embedding fingerprint includes generatedDescription, so a new caption
-invalidates any older cached metadata vector. Generation uses the configured OpenRouter vision model. Transient failures use upload retries.
+invalidates any older metadata vector and queues a background text-only refresh.
+Generation uses the configured OpenRouter vision model with a default 45-second
+request timeout. A photo description uses one bounded image; a whole-video
+description uses up to five ordered sampled frames. Grounding checks allow one
+corrective retry; if both answers fail, indexing completes without a description,
+and caption backfill leaves it unset. Transient provider failures use upload
+retries. A missing caption can exclude an asset from caption-verified search.
+
+Video previews start at the beginning in the portal; `frameTimestampSeconds`
+remains an approximate match offset used by **Jump to moment**. Access URLs use
+the playback copy when available for preview, while `download=true` returns the
+original.

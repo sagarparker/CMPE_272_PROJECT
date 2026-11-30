@@ -29,13 +29,44 @@ inference stays local. No local caption-model runtime is needed.
 2. The API marks PROCESSING and creates a leased job. The worker downloads the
    image/video; FFmpeg extracts bounded frames for videos.
 3. The shared embedding service produces one visual vector per image/frame.
-   OpenRouter generates a visual description from an image or up to three frames.
-4. The worker saves visual vectors, model identity and caption with READY in one
-   fenced transaction. It also attempts a browser-compatible video playback copy.
-5. Search refreshes missing/outdated metadata vectors, embeds the query, and
-   retrieves eligible READY media with an 80/20 cosine combination.
+   OpenRouter generates a visual description from an image or up to five ordered
+   frames.
+4. The worker embeds combined metadata text and saves visual/text vectors, model
+   identity and the accepted caption with READY in one fenced transaction. It also
+   attempts a browser-compatible video playback copy.
+5. Metadata edits queue leased text-only refresh jobs. Search embeds only the query
+   and retrieves eligible READY media using stored vectors with an 80/20 cosine
+   combination; missing/stale metadata vectors contribute zero until refreshed.
 6. OpenRouter filters the shortlisted captions against the query. Spring Boot
    attaches metadata; a separate authorized request returns a media access SAS.
+
+### Captions and background metadata jobs
+
+Descriptions use factual prose about visible content. Video descriptions cover
+one clip using up to five ordered sampled frames and their timestamps. Checks
+reject speculative text, unsupported names, nonvisual details and frame-by-frame
+lists, with one corrective retry. After two grounding failures, indexing completes
+without a description; caption backfill likewise leaves it unset. Provider errors
+use normal job retry handling. `ML_CAPTION_TIMEOUT_SECONDS` defaults to 45.
+Caption verification can filter out media with missing or incomplete descriptions.
+
+Flyway V408 introduces text-only jobs in `index_jobs`, queues existing missing or
+stale Gemma metadata vectors, and triggers refreshes on relevant catalog edits.
+The worker renews leases and fences stale completions for both job types. Metadata
+refresh failure leaves the media READY and its visual vectors intact.
+
+From the repository root, enqueue a resumable metadata backfill:
+
+```bash
+docker compose exec ml-worker python -m mediamesh_ml.metadata
+# Restrict to one asset; repeat --asset-id for additional assets.
+docker compose exec ml-worker python -m mediamesh_ml.metadata --asset-id ASSET_UUID
+```
+
+These commands enqueue work; inference runs in the worker. Current vectors and
+active jobs are skipped. Stop old workers before applying V408, migrate through
+the backend, then recreate ML services; see the
+[rollout guide](../docs/architecture/README.md#background-metadata-refresh).
 
 ### The two cosine scores
 
@@ -47,8 +78,8 @@ S = 0.80 * V + 0.20 * T
 ```
 
 Metadata text combines title, authored description, species, location and generated
-caption. It is not the image itself. A fingerprint detects metadata edits; search
-refreshes the cached text vector without recomputing the image vector. Model
+caption. It is not the image itself. A fingerprint detects metadata edits; the
+worker refreshes the stored text vector without recomputing the image vector. Model
 versions separate incompatible embeddings. The integrated vectors have 768
 components; related-image search uses visual similarity only.
 
@@ -68,17 +99,18 @@ at query time. Missing caption details and model mistakes can reduce recall.
 - Browser: OIDC session/token handling and UI; it never calls internal ML APIs
   or receives the OpenRouter key.
 
-The seed retains existing generated descriptions. Changing the caption model
-does not regenerate old captions or visual embeddings. Re-running it resumes
-uploads and backfills missing representations for the explicit demo IDs.
+The Seed tab retains existing generated descriptions. Changing the caption model
+does not regenerate old captions or visual embeddings. Re-running the Seed tab
+resumes uploads and skips existing images. Use the deployment reindex or scoped
+backfill commands to repair missing representations.
 
 ### Deployment profiles
 
-Root `compose.yaml` is the integrated Gemma/OpenRouter stack. The independent
-Azure manifest currently still uses CLIP for embeddings and visual-only retrieval;
-it requires the documented [parity work](../infra/deploy/README.md#search-parity-with-the-integrated-stack)
-before its search behavior matches this section. This README does not claim
-that a live Azure deployment has been updated.
+Root `compose.yaml` and the independent `compose.deploy.yaml` both configure a
+shared EmbeddingGemma 2 service, hybrid ranking and OpenRouter verification.
+Azure uses real Blob Storage, managed identity and HTTPS. Existing CLIP catalogs
+need the documented [reindex and migration steps](../infra/deploy/README.md#search-parity-with-the-integrated-stack).
+Live Azure acceptance and performance still require verification.
 
 ## Standalone ML development reference
 
@@ -425,7 +457,7 @@ sequenceDiagram
 
     Client->>UI: POST /dev/search with query and limit
     UI->>API: Forward POST /internal/search unchanged
-    Note over Client,API: curl or future Spring Boot can call the internal API directly
+    Note over Client,API: curl or Spring Boot can call the internal API directly
     API->>API: Validate input and check dependencies
     API->>Model: Encode query in the same embedding space
     Model-->>API: Normalized text vector
@@ -438,7 +470,7 @@ sequenceDiagram
     Note over Client: Test page joins local metadata and seeks video to the matching timestamp
 ```
 
-The ML API returns candidates only. In the future integrated application,
+The ML API returns candidates only. In the integrated application,
 Spring Boot checks authorization, READY status, and metadata filters, enriches
 results, and issues authorized media-access URLs. The dummy UI's local preview
 routes are a testing substitute for that flow.
@@ -592,8 +624,8 @@ docker compose run --rm ml-tools python -m mediamesh_ml.jobs status JOB_UUID
 ```
 
 Reenqueueing after a terminal job explicitly requests reindexing. Identical
-active requests deduplicate. The backend's future upload-completion idempotency
-must be agreed separately; these local fixture rules are not its public API.
+active requests deduplicate. The integrated backend's upload completion is
+repeat-safe; these local fixture rules are separate from its public API.
 
 ### Direct indexing, bypassing the queue
 
@@ -629,9 +661,10 @@ docker compose run --rm ml-tools python -m mediamesh_ml.index --asset-id 0000000
 
 ## API contract
 
-The [original assignment](../docs/team/03_PERSON_3_ML_RETRIEVAL.md) remains
-canonical. The original internal search route, field names, nesting, and timestamp
-semantics are preserved. Changing Flask to FastAPI did not change the contract.
+The [current integrated contract](../docs/contracts/README.md) documents the
+Spring/ML handoff. The [original assignment](../docs/team/03_PERSON_3_ML_RETRIEVAL.md)
+provides historical scope. Internal search retains its route, field names,
+response nesting and timestamp semantics.
 
 ### `POST /internal/search`
 
@@ -686,7 +719,7 @@ Example error envelope:
 ```
 
 OpenAPI documents validation as 400 rather than FastAPI's default 422.
-Spring Boot will own JWT/RBAC, public 401/403 behavior, metadata/READY filtering,
+Spring Boot owns JWT/RBAC, public 401/403 behavior, metadata/READY filtering,
 and media authorization. The local ML API does not authenticate individual users.
 
 ### Other routes
@@ -695,8 +728,8 @@ and media authorization. The local ML API does not authenticate individual users
 |---|---|
 | `GET /health` | Implemented liveness; `200 {"status":"ok"}` |
 | `GET /ready` | Implemented model/schema/database readiness; 200 or 503 |
-| `POST /internal/similar` | Reserved for step 8; currently 404 |
-| `POST /internal/embed-media` | Listed in team overview; HTTP handoff/schema still pending; currently 404. Worker embeds through shared Python functions. |
+| `POST /internal/similar` | Implemented visual-only related-media retrieval; accepts assetId, limit and optional eligible assetIds |
+| `POST /internal/embed-media` | Not implemented or required: the worker embeds through shared Python functions. |
 | `/dev/*` on port 8002 | Test gateway only: uploads, local fixtures/jobs/previews, and search proxy; not part of the ML API contract |
 
 ## Configuration and storage
@@ -764,9 +797,11 @@ docker compose --profile test stop postgres-test
 ```
 
 Destructive fixtures refuse the development database and target only
-`postgres-test/mediamesh_test`. The current implementation has been validated
-with 93 Python tests plus real-browser checks for uploads, search, video seeking,
-retry, removal, reindexing, selected samples, all 27 sample jobs, and mobile layout.
+`postgres-test/mediamesh_test`. The suite covers uploads, search, video sampling,
+leases, retry, reindexing, caption grounding and background metadata jobs. Browser
+checks cover gallery navigation, access approval and previews; authenticated
+full-stack checks require the Google session setup in the
+[frontend guide](../frontend/README.md).
 The full test suite uses actual CLIP for opt-in semantic checks and controlled
 fixtures for mechanics; mocked encoders alone are not retrieval-quality evidence.
 
@@ -835,7 +870,9 @@ ml-service/
     embeddings.py, images.py   # Pinned CLIP and image preparation
     video.py                   # Inspection, extraction, decoded timestamps
     media.py, indexing.py      # Media adapter and reusable indexing preparation
-    jobs.py, worker.py         # Local queue adapter, leases, heartbeat, retry loop
+    jobs.py, worker.py         # Local/production queues, leases, metadata jobs, retries
+    metadata.py                # Integrated text-only backfill enqueue command
+    captions.py, verification.py # Grounded descriptions and query/caption checks
     database.py, migrate.py    # Bounded connections and explicit local migrations
     dev_ui.py                  # Separate TEST-ONLY gateway
     dataset.py, evaluate*.py   # Development download/evaluation commands
@@ -848,7 +885,7 @@ ml-service/
 
 - [Original teammate 3 assignment](../docs/team/03_PERSON_3_ML_RETRIEVAL.md)
 - [Team ownership and shared contracts](../docs/team/00_TEAM_OVERVIEW.md)
-- [ML integration decisions and pending handoffs](CONTRACT_NOTES.md)
+- [Historical ML integration decisions](CONTRACT_NOTES.md)
 - [Additional local walkthrough](LOCAL_WORKFLOW.md)
 - [Dummy frontend guide](dev-ui/README.md)
 - [Model requirements and observed performance](MODEL.md)
