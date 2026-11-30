@@ -16,9 +16,11 @@ and comfortable/compact layouts. `Gallery.jsx` requests authorized 60-second Blo
 URLs as cards approach the viewport. It never stores signed URLs persistently;
 failed/expired previews can be retried. A native modal provides focus isolation,
 Escape, previous/next buttons and arrow-key navigation, with captions and rights
-beside the media. Original files are used for previews; add generated thumbnail
-objects before serving large image collections. Video cards preload metadata,
-while the full preview provides playback at the matching timestamp.
+beside the media. Images use original files; add generated thumbnail objects
+before serving large image collections. Video previews use the browser-safe
+playback copy when available and otherwise fall back to the original. Cards
+preload metadata. The full video preview starts from the beginning; **Jump to
+moment** seeks to the approximate matching timestamp. Downloads return originals.
 
 Node 24+ is used by CI and the Docker build:
 
@@ -39,7 +41,7 @@ npm run test:e2e
 The full-stack acceptance test requires live Google sessions. Against an isolated
 stack, sign in once per test identity and save Playwright `storageState` JSON as
 `admin.json`, `employee.json`, `uploader.json`, and `researcher.json` in a private
-directory. The admin must use `sagar.parker@sjsu.edu`; employee starts unassigned.
+directory. The admin must match the stack's `ADMIN_EMAIL`; employee starts unassigned.
 Set `GOOGLE_AUTH_STATE_DIR` to that directory and `APP_URL` to the stack URL when
 running the tests. These session files are credentials and must stay outside the
 repository. Full-stack acceptance and the opt-in reliability demo skip without
@@ -73,7 +75,11 @@ The displayed similarity comes from the integrated backend's
 `80% query-to-image/frame cosine + 20% query-to-metadata-text cosine` score.
 It is not accuracy or probability. OpenRouter can exclude candidates after
 ranking, so the returned count may be smaller than the requested limit. Videos
-show the best sampled frame timestamp. The [root README](../README.md#system-architecture)
+show the best sampled frame timestamp and offer an explicit jump control.
+Metadata edits queue background text-vector refreshes; while pending, search
+uses the existing visual vector with a zero metadata contribution. The preview
+labels generated descriptions as AI-generated and shows a fallback when none is
+available, including after repeated caption grounding failures. The [root README](../README.md#system-architecture)
 contains the component and sequence Mermaid diagrams.
 
 The OpenRouter credential stays in server-side environment configuration. Vite

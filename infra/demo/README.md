@@ -9,7 +9,7 @@ administrator who starts it. It creates no dummy users or password-based logins.
 Set `ADMIN_EMAIL` to your Google email (root `.env` locally, `runtime/deploy.env`
 in deployment), sign in with Google as that account and open the **Seed** tab.
 Choose 20, 50, 100 or 500 images and select **Load**. The backend downloads the
-checksum-pinned images from Wikimedia, writes them to the storage it is configured
+manifest-listed images from Wikimedia, writes them to the storage it is configured
 with (Azurite locally, the Azure Blob container in deployment), and queues normal
 indexing jobs. The tab shows how many are stored, indexing and ready, and updates
 every few seconds; you can leave the page while it runs.
@@ -46,19 +46,34 @@ creator, source, license, domain and SHA-256. See the
 credits and applicable license terms, including CC BY-SA requirements.
 
 Image embeddings stay local to the ML service. Source URLs can disappear or
-change; checksum failures require reviewing the replacement and its rights.
+change; the backend logs checksum mismatches and accepts JPEG variants as
+explained below. Review changed sources and their rights when maintaining pins.
 Keep Compose volumes to preserve users, media and indexing state.
+
+New media jobs prepare visual vectors, a grounded description when available,
+and metadata text vectors before READY. If two caption answers fail grounding
+checks, the image can become READY without a generated description. Provider
+errors use normal indexing retries. Caption-based search verification can exclude
+images lacking descriptions. Metadata edits and accepted caption backfills queue
+text-only refreshes through V408; they do not reprocess the original pixels.
 
 ### Wikimedia thumbnail checksums
 
-The UI flow is unchanged. The seed loader accepts the canonical `sha256`, explicit
-`sha256_alternates`, or the pinned `jpeg_content_sha256` for the same image.
-The last checksum uses `mediamesh-jpeg-exif-v1`: it omits non-display EXIF fields
+The backend compares each download with the canonical `sha256`, explicit
+`sha256_alternates`, or pinned `jpeg_content_sha256`. A mismatch now logs a warning
+and continues to tolerate regional Wikimedia thumbnail variants; checksum pins
+are informational for the Seed tab. Downloads must still pass the JPEG signature
+check and 20 MB bound; the worker validates decoding. The standalone dataset
+downloader and the pin-maintenance script retain strict verification.
+
+The content checksum recognizes metadata-only variations of the same image.
+It uses `mediamesh-jpeg-exif-v1`: it omits non-display EXIF fields
 before the first scan but retains EXIF orientation, ICC color profiles, XMP,
 quantization/Huffman tables and the complete compressed scan stream. It is not a
-perceptual hash; changed image data, rotation or color profiles still fail.
-Unknown or malformed JPEG/EXIF data cannot use this fallback. Uploaded/stored
-files aren't rewritten; the comparison normalizes bytes only for verification.
+perceptual hash; changed image data, rotation or color profiles do not match.
+Unknown or malformed JPEG/EXIF data cannot match this fallback. A failed match
+does not block the current backend Seed tab; it produces the warning above.
+Uploaded/stored files aren't rewritten; the comparison normalizes bytes only for verification.
 
 The canonical whole-file hash still determines the asset ID, so existing images
 remain recognized. Seed retries resume without clearing the database or Blob

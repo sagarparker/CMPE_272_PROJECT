@@ -10,7 +10,8 @@ public; Prometheus binds to loopback. Cloud storage uses the VM's system-assigne
 managed identity and user-delegation SAS. No storage account key, client secret,
 or downloaded service-account credential is required.
 
-The localhost stack uses Azurite Blob Storage and its migrated 50-item collection.
+The localhost stack uses Azurite Blob Storage; its catalog size depends on uploads
+and the chosen Seed subset.
 Do not merge the deployment file with `compose.yaml`, reuse the localhost realm,
 or change the provider on a populated catalog: existing object bytes are not
 migrated automatically. Historical `s3_key` column names remain to avoid an
@@ -90,10 +91,8 @@ within your credit budget. Anonymous container access remains disabled.
 ## 3. Generate private runtime configuration on the VM
 
 Install Docker Engine/Compose v2, Git and Python 3 on Ubuntu. Check out the
-reviewed release. The local workspace has many uncommitted implementation files;
-review and commit only intended source/config/tests before deployment. Verify the
-remote: local `origin` currently points to `sagarparker/CMPE_272_PROJECT`, whereas
-the supplied project is `mathewpius19/Media-Mesh`. Do not push to the wrong repo.
+reviewed release. Verify the intended Git remote and commit before deployment,
+and include only reviewed source/configuration changes in that release.
 
 ```bash
 python3 infra/deploy/prepare.py \
@@ -260,10 +259,16 @@ as the root stack, in one private `gemma-embed` service shared by the ML API and
 worker. Production-mode search enables 80/20 image/metadata cosine ranking and
 OpenRouter caption verification. Both ML and backend use the same configured
 cutoff (default 0.67); the backend ML deadline defaults to 40 seconds, matching
-local configuration. Caption generation remains enabled for new uploads.
+local configuration. Caption generation remains enabled for new uploads, with a
+default 45-second request timeout and one corrective retry for grounding violations. After two
+invalid answers, indexing continues without a generated description; provider
+errors use job retries. Missing descriptions can be excluded by caption checking.
+Videos are described as one clip using up to five ordered sampled frames.
 
-Credentials and settings come from private `.env.deploy`, including the OpenRouter
-key and optional HF_TOKEN if model access requires it. No emulator endpoint is
+The CLI workflow keeps local deployment settings in private `.env.deploy` and
+prepares the VM's private `infra/deploy/runtime/deploy.env`. Manual setup writes
+that runtime file through `prepare.py`; add the OpenRouter key there and configure
+optional `HF_TOKEN` if model access requires it. No emulator endpoint is
 set: media remains in private Azure Blob Storage with managed identity.
 
 For a fresh catalog, deploy then upload/seed normally. For an existing CLIP catalog,
