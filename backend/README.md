@@ -27,7 +27,7 @@ local-only Azurite endpoint and the fixed public emulator credential.
 
 The configured OIDC provider must issue an API audience, stable subject, and
 `sid` session identifier. Users are mapped by `(issuer, subject)` to an internal
-UUID. The API requires Google broker sign-in with a verified email. The account
+UUID. The API requires Google broker sign-in with a verified email. The account with
 the Google email configured by `ADMIN_EMAIL` receives the sole ADMIN role on first Google sign-in.
 Users submit `POST /api/me/access-request` with uploader/researcher roles; the
 administrator lists `/api/admin/access-requests` and posts an approval or rejection
@@ -69,13 +69,21 @@ name holding provider-neutral object keys, not a public URL.
 The API authorizes uploads and atomically records an indexing job with PROCESSING
 when a verified upload completes. Python performs inference asynchronously; the
 browser connection is not required for the job to finish. Originals live in Blob
-Storage, not in PostgreSQL.
+Storage, not in PostgreSQL. The worker prepares visual vectors, grounded captions
+when available, and metadata text vectors before committing READY.
+
+Flyway V408 adds media/metadata job types and a trigger that queues text-only
+refreshes when a READY Gemma asset's title, description, species, location or
+generated caption changes. It also queues missing/stale existing metadata vectors.
+These jobs keep the asset READY and preserve visual vectors. Stop old workers
+before applying V408; follow the [migration and backfill steps](../docs/architecture/README.md#background-metadata-refresh).
 
 For search, the backend checks RESEARCHER and sends only eligible READY IDs,
 query and result limit to the internal ML API. The integrated ranking is
 `0.80 × visual cosine + 0.20 × metadata-text cosine`. Video uses its best sampled
-frame. OpenRouter checks saved captions after ranking; it does not generate the
-embedding or change the numeric score. The backend rechecks READY, applies the
+frame. Search embeds only the query; missing or stale metadata vectors contribute
+zero until the worker refreshes them. OpenRouter checks saved captions after
+ranking; it does not generate the embedding or change the numeric score. The backend rechecks READY, applies the
 configured cutoff and attaches display metadata. Preview/download use a separate
 permission check and short-lived SAS request.
 
