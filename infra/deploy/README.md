@@ -273,6 +273,15 @@ It does not delete media or existing CLIP vectors. Search selects the Gemma vers
 so CLIP-only assets cannot match until their backfill succeeds. Caption verification
 requires saved captions and a working OpenRouter key.
 
+For the V408 background-text migration, stop the old worker before deployment
+(`sudo ./infra/deploy/compose.sh stop ml-worker` from the current release).
+The new worker prepares text vectors before new uploads become READY. Metadata
+edits and migration backfill use leased text-only jobs; the search API embeds
+only the query. Old workers cannot consume the new job type. See
+[background metadata refresh](../../docs/architecture/README.md#background-metadata-refresh)
+for backfill and retry commands. Existing READY assets remain searchable using
+their visual vectors while missing/stale text vectors are refreshed.
+
 `./deploy configure` applies supported env settings; it does not install a new
 search service or migrate vectors. Use `./deploy` for this code/configuration update.
 The default 16 GiB VM has not been load-tested with this deployment: measure memory,
