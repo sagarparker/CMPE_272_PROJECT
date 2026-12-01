@@ -14,8 +14,7 @@ The localhost stack uses Azurite Blob Storage; its catalog size depends on uploa
 and the chosen Seed subset.
 Do not merge the deployment file with `compose.yaml`, reuse the localhost realm,
 or change the provider on a populated catalog: existing object bytes are not
-migrated automatically. Historical `s3_key` column names remain to avoid an
-unrelated schema migration; cloud object keys still begin with `assets/`.
+migrated automatically. Azure blob names in the cloud catalog begin with `assets/`.
 
 ## 1. Create only these Azure resources
 

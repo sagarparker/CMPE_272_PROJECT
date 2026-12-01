@@ -379,7 +379,7 @@ Media-Mesh/
 | Teammate | Exclusive responsibility | Task document |
 |---|---|---|
 | Sonit | Enterprise identity, JWT, RBAC, admin APIs, audit | [Identity & RBAC](docs/team/01_PERSON_1_IDENTITY_RBAC.md) |
-| Mathew | Media catalog, metadata APIs, S3, indexing job lifecycle | [Media Backend & S3](docs/team/02_PERSON_2_MEDIA_S3_BACKEND.md) |
+| Mathew | Media catalog, metadata APIs, Azure Blob Storage, indexing job lifecycle | [Media Backend & Azure Blob Storage](backend/README.md#azure-deployment-storage) |
 | Sagar | EmbeddingGemma 2, hybrid retrieval, video keyframes, pgvector integration | [ML & Search](docs/team/03_PERSON_3_ML_RETRIEVAL.md) |
 | Joel | React portal, local orchestration, Jenkins, integration demo | [Frontend & DevOps](docs/team/04_PERSON_4_FRONTEND_DEVOPS.md) |
 

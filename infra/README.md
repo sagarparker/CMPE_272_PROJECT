@@ -77,10 +77,10 @@ identity and the emulator uses Microsoft's public development-only credential.
 
 For a real account on the Azure VM, use the standalone deployment described in
 [the Azure runbook](deploy/README.md). It contains no emulator credentials or
-endpoints. Existing local S3 media was copied and checksum-verified before the
-switch; its old volume and an ignored export remain as recovery copies. See
+endpoints. The migration copied existing local media into Azure Blob Storage and verified
+its checksums. The original volume and an ignored export remain as recovery copies. See
 [the migration notes](../docs/AZURE_BLOB_MIGRATION.md) before upgrading an older
-checkout that still has objects only in S3.
+checkout that still has media only in the previous object store.
 
 ## Manage the local stack
 

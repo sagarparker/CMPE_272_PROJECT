@@ -60,8 +60,8 @@ Blob HTTP calls have explicit timeouts; Azure uses the JDK HTTP transport to
 avoid changing Spring networking dependencies. Completion still verifies size and
 media type. `InitiateAssetResponse.uploadHeaders` carries Azure's BlockBlob header.
 See the [Azure runbook](../infra/deploy/README.md) for identity role scopes, CORS
-and the required live-cloud validation. `s3_key` remains a historical DB column
-name holding provider-neutral object keys, not a public URL.
+and the required live-cloud validation. The catalog stores each blob’s provider-neutral
+object key. The API generates signed URLs when clients request access.
 
 
 ## Search and indexing responsibilities

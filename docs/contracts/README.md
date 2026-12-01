@@ -137,7 +137,7 @@ are not interchangeable. Timestamp validation remains part of video indexing.
 
 Flyway creates `users`, `user_roles`, `audit_events`, `api_sessions` (V100),
 `assets` and `index_jobs` (V200/V201), and `asset_vectors` (V300). Production
-jobs use `media_reference=assets.s3_key`. Workers claim with `SKIP LOCKED`,
+jobs store the asset’s catalog object key in `media_reference`. Workers claim with `SKIP LOCKED`,
 renew a token-bound lease, retry with bounded backoff, and atomically commit
 visual/text vectors, caption and SUCCEEDED/READY. V408 adds media/metadata job
 types, edit-triggered refreshes and an initial metadata backfill. Metadata-only
@@ -154,9 +154,8 @@ browser includes in its PUT to `uploadUrl`. Azure requires
 `x-ms-blob-type: BlockBlob`. Clients also send
 `Content-Type` and `If-None-Match: *`. Azure upload SAS permits create only,
 while preview/download SAS permits read only for 60 seconds. The API verifies
-object size/type on completion; worker decoding limits still apply. Existing
-`s3_key` database columns retain their historical names but hold opaque catalog
-object keys, equally valid for a fresh Azure deployment. Do not switch providers
+object size/type on completion; worker decoding limits still apply. The catalog stores opaque
+object keys that identify blobs within the configured Azure container. Do not switch providers
 on a populated database without migrating its objects.
 
 
